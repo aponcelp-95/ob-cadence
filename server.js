@@ -78,14 +78,23 @@ function wrap(fn) {
   return (req, res, next) => fn(req, res, next).catch(next);
 }
 
+// Returns true (and renders the empty state) when there is no week to work
+// with. Belt and braces: the middleware below normally catches this first.
+function noWeek(res, week) {
+  if (week) return false;
+  res.send(V.emptyPage());
+  return true;
+}
+
 // Until a dataset is imported there is nothing to render, so say so plainly
 // instead of throwing on the first missing row. Checked once, then cached.
 let seeded = false;
 const EMPTY_EXEMPT = new Set(['/healthz']);
+const GUARD_DISABLED = process.env.SKIP_EMPTY_GUARD === '1';
 app.use(async (req, res, next) => {
-  if (seeded || EMPTY_EXEMPT.has(req.path)) return next();
+  if (GUARD_DISABLED || seeded || EMPTY_EXEMPT.has(req.path)) return next();
   try {
-    if (await isEmpty()) return res.status(503).send(V.emptyPage());
+    if (await isEmpty()) return res.send(V.emptyPage());
   } catch {
     return next();
   }
@@ -105,6 +114,7 @@ app.get('/healthz', wrap(async (_req, res) => {
 app.get('/', wrap(async (req, res) => {
   const weeks = await getWeeks();
   const current = await resolveWeek(req);
+  if (noWeek(res, current)) return;
 
   const [segments, reps] = await Promise.all([getSegments(), getReps()]);
   const { repValues } = await loadValues([current.id]);
@@ -142,6 +152,7 @@ app.get('/', wrap(async (req, res) => {
 app.get('/fill', wrap(async (req, res) => {
   const weeks = await getWeeks();
   const week = await resolveWeek(req);
+  if (noWeek(res, week)) return;
   const segments = await getSegments();
   const segmentCode = req.query.segment || segments[0].code;
 
@@ -276,6 +287,7 @@ app.post('/week/:id/note', wrap(async (req, res) => {
 
 app.get('/insights', wrap(async (req, res) => {
   const week = await resolveWeek(req);
+  if (noWeek(res, week)) return;
   const ins = await buildInsights({ weekId: week.id });
   const [meetingNote, editTrail] = await Promise.all([
     getMeetingNote(week.id),
@@ -306,6 +318,7 @@ app.get('/team', wrap(async (req, res) => {
   const month = req.query.month && months.includes(req.query.month)
     ? req.query.month
     : months[months.length - 1];
+  if (!month) return res.send(V.emptyPage());
 
   const segments = await getSegments();
   const weeks = await monthWeeksFor(month);
@@ -352,6 +365,7 @@ app.get('/rep/:id', wrap(async (req, res) => {
   const month = req.query.month && months.includes(req.query.month)
     ? req.query.month
     : months[months.length - 1];
+  if (!month) return res.send(V.emptyPage());
 
   const view = await buildRepView({ repId: Number(req.params.id), month });
   res.send(V.repPage({ ...view, month, months }));
@@ -361,6 +375,7 @@ app.get('/rep/:id', wrap(async (req, res) => {
 
 app.get('/trends', wrap(async (req, res) => {
   const t = await buildTrends();
+  if (!t.allWeeks.length) return res.send(V.emptyPage());
   res.send(
     V.trendsPage({
       series: t.series,
@@ -408,6 +423,7 @@ app.post('/actions/:id', wrap(async (req, res) => {
 
 app.get('/gaps', wrap(async (req, res) => {
   const week = await resolveWeek(req);
+  if (noWeek(res, week)) return;
   const weeks = await getWeeks();
   const report = await buildGapReport({ weekId: week.id });
   res.send(V.gapsPage({ ...report, weeks }));
@@ -424,6 +440,7 @@ app.get('/reference', wrap(async (_req, res) => {
 
 app.get('/paste', wrap(async (req, res) => {
   const week = await resolveWeek(req);
+  if (noWeek(res, week)) return;
   const weeks = await getWeeks();
   const segments = await getSegments();
   const segment = segments.find((s) => s.code === (req.query.segment || segments[0].code));
@@ -522,6 +539,7 @@ app.get('/export/notion', wrap(async (req, res) => {
   const month = req.query.month && months.includes(req.query.month)
     ? req.query.month
     : months[months.length - 1];
+  if (!month) return res.send(V.emptyPage());
 
   const segments = await getSegments();
   const segmentCode = req.query.segment || segments[0].code;
@@ -558,11 +576,24 @@ app.use((err, _req, res, _next) => {
 
 const port = process.env.PORT || 3000;
 
-await ensureSchema();
-
+// Listen FIRST. Schema work must never gate the port opening: if the database is
+// slow or briefly unreachable the process would otherwise never bind, the
+// platform health check would fail, and the pod would crash-loop.
 const server = app.listen(port, () => {
   console.log(`OB Cadence listening on :${port}`);
 });
+
+// Then bring the schema up in the background, retrying a few times so a database
+// that is still waking up does not leave the app permanently unusable.
+(async () => {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (await ensureSchema()) return;
+    const wait = Math.min(2000 * attempt, 10000);
+    console.log(`Retrying schema in ${wait}ms (attempt ${attempt} of 5)…`);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  console.error('Schema could not be applied. The app will serve an error page.');
+})();
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
