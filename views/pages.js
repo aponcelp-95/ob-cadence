@@ -926,10 +926,44 @@ export function exportPage({ month, segment, segments, markdown, weeks, week }) 
   return layout({ title: 'Copy for Notion', nav, subnav, body });
 }
 
+export function emptyPage() {
+  return layout({
+    title: 'No data yet',
+    nav: navLinks(''),
+    body: `
+    <h1>Nothing imported yet</h1>
+    <p class="lede">The database is connected and the schema is in place, but no
+    roster, metrics or weeks have been loaded, so there is nothing to show.</p>
+
+    <div class="panel pad">
+      <p><strong>To load the real dataset</strong> — run this from a machine that
+      has <code>db/seed-data.js</code> (it is git-ignored, so it only exists on
+      the laptop that created it):</p>
+      <pre class="export">DATABASE_URL='…' npm run seed</pre>
+      <p class="metric-def">Or put <code>DATABASE_URL</code> in a local
+      <code>.env</code> and just run <code>npm run seed</code>.</p>
+      <p style="margin-top:16px"><strong>Without that file</strong> the seed falls
+      back to <code>db/seed-data.example.js</code>, which is invented demo data —
+      useful for a look around, wrong for a real cadence.</p>
+    </div>`,
+  });
+}
+
 export function errorPage({ code, message }) {
+  const missingTable = /relation .* does not exist/i.test(message ?? '');
   return layout({
     title: `Error ${code}`,
     nav: navLinks(''),
-    body: `<h1>${code}</h1><p class="lede">${esc(message)}</p><p><a href="/">Back to the cadence</a></p>`,
+    body: `<h1>${code}</h1>
+      <p class="lede">${esc(message)}</p>
+      ${
+        missingTable
+          ? `<div class="notice warn"><strong>The schema is missing a table.</strong>
+             The app applies <code>db/schema.sql</code> on every boot, so a redeploy
+             usually fixes this. If it persists, run <code>npm run migrate</code>
+             against the same <code>DATABASE_URL</code>.</div>`
+          : ''
+      }
+      <p><a href="/">Back to the cadence</a></p>`,
   });
 }

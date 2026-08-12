@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readFile } from 'node:fs/promises';
+
 import { q, one, rows, tx, pool } from './lib/db.js';
 import { metricLabel, metricBaseline, metricTarget } from './lib/metrics.js';
 import { delta, vsTargets, num } from './lib/insights.js';
@@ -23,9 +25,38 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.static(path.join(here, 'public'), { maxAge: '1h' }));
 
+// Apply the schema on boot. Every statement is CREATE TABLE / INDEX IF NOT
+// EXISTS, so this is idempotent and safe to run on every start — it means a
+// fresh database needs no shell access to become usable.
+async function ensureSchema() {
+  try {
+    const sql = await readFile(path.join(here, 'db', 'schema.sql'), 'utf8');
+    await pool.query(sql);
+    const r = await one(`SELECT count(*)::int AS n FROM weeks`);
+    console.log(
+      r?.n ? `Schema ready (${r.n} weeks present).` : 'Schema ready — no data yet, import a dataset.'
+    );
+    return true;
+  } catch (err) {
+    console.error('Could not apply schema on boot:', err.message);
+    return false;
+  }
+}
+
+// True when the schema exists but nothing has been seeded.
+async function isEmpty() {
+  try {
+    const r = await one(`SELECT count(*)::int AS n FROM weeks`);
+    return !r || r.n === 0;
+  } catch {
+    return true;
+  }
+}
+
 const LATEST = async () => {
   // Default to the most recent week that has any data, else the latest week.
   const ws = await getWeeks();
+  if (!ws.length) return null;
   const withData = await rows(
     `SELECT DISTINCT week_id FROM rep_values
      UNION SELECT DISTINCT week_id FROM team_values`
@@ -46,6 +77,21 @@ async function resolveWeek(req) {
 function wrap(fn) {
   return (req, res, next) => fn(req, res, next).catch(next);
 }
+
+// Until a dataset is imported there is nothing to render, so say so plainly
+// instead of throwing on the first missing row. Checked once, then cached.
+let seeded = false;
+const EMPTY_EXEMPT = new Set(['/healthz']);
+app.use(async (req, res, next) => {
+  if (seeded || EMPTY_EXEMPT.has(req.path)) return next();
+  try {
+    if (await isEmpty()) return res.status(503).send(V.emptyPage());
+  } catch {
+    return next();
+  }
+  seeded = true;
+  next();
+});
 
 // ------------------------------------------------------------------- health
 
@@ -511,6 +557,9 @@ app.use((err, _req, res, _next) => {
 });
 
 const port = process.env.PORT || 3000;
+
+await ensureSchema();
+
 const server = app.listen(port, () => {
   console.log(`OB Cadence listening on :${port}`);
 });
