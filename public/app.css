@@ -359,3 +359,42 @@ pre.export {
   .agenda-item { grid-template-columns: 40px 1fr; }
   .agenda-side { grid-column: 2; text-align: left; }
 }
+
+/* ------------------------------------------------------------- anomalies */
+
+.anom {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.anom:last-child { border-bottom: none; padding-bottom: 0; }
+.anom:first-child { padding-top: 0; }
+.anom-head {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.anom-head strong { font-size: 14.5px; letter-spacing: -.1px; }
+.anom-badge { font-size: 13px; }
+.anom-sev {
+  margin-left: auto; padding: 1px 7px; border-radius: 20px;
+  background: var(--line-2); color: var(--ink-3);
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.anom.down .anom-sev { background: var(--bad-bg); color: var(--bad); }
+.anom.up .anom-sev { background: var(--good-bg); color: var(--good); }
+.anom-plain { margin: 0 0 6px; color: var(--ink-2); font-size: 13.5px; line-height: 1.6; max-width: 82ch; }
+.anom-so { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+.anom-so strong { color: var(--accent); }
+.anom-ctx { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); max-width: 82ch; }
+.anom-ev {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px;
+}
+.anom-ev span {
+  display: inline-flex; flex-direction: column; gap: 1px;
+  padding: 5px 10px; border-radius: 7px;
+  background: var(--panel-2); border: 1px solid var(--line-2);
+  font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.anom-ev em {
+  font-style: normal; font-size: 10.5px; font-weight: 600;
+  color: var(--ink-3); text-transform: uppercase; letter-spacing: .5px;
+}

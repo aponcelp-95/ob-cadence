@@ -57,9 +57,9 @@ await t('/healthz still answers', async () => {
 
 // Pages that need a week to mean anything must say so explicitly.
 const WEEK_PAGES = ['/', '/fill', '/insights', '/gaps', '/paste', '/team',
-                    '/trends', '/export/notion'];
+                    '/trends', '/export/notion', '/ask'];
 // These render fine with nothing in them (an empty list is a valid answer).
-const LIST_PAGES = ['/reps', '/actions', '/reference'];
+const LIST_PAGES = ['/reps', '/actions', '/reference', '/data'];
 
 const noFiveHundred = async (p) => {
   const res = await fetch(BASE + p);

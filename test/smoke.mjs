@@ -525,5 +525,122 @@ await t('notion export reflects an edited value', async () => {
   if (!body.includes('15%')) throw new Error('edited value (15) missing from export');
 });
 
+console.log('\n== anomalies, all-data and ask ==');
+
+await t('insights renders the anomaly section with plain-language cards', async () => {
+  const body = await get(`/insights?week=${WID}`, ['Anomalies', 'What to do']);
+  const count = Number(body.match(/Anomalies <span class="chip">(\d+)</)?.[1] ?? -1);
+  if (count < 0) throw new Error('no anomaly count rendered');
+  console.log(`       (${count} anomalies detected)`);
+  // Every rendered card must explain itself, not just show a delta.
+  if (count > 0 && !/anom-plain/.test(body)) throw new Error('cards carry no explanation');
+});
+
+await t('GET /data lists rows and offers a CSV', () =>
+  get('/data', ['All data', 'Download CSV', 'sub-team total']));
+
+await t('GET /data filters by segment', async () => {
+  const seg = SEGMENTS[1].code;
+  const body = await get(`/data?segment=${seg}`);
+  const rowCount = (body.match(/<tr>/g) ?? []).length;
+  if (rowCount < 2) throw new Error('no rows returned for the filter');
+  for (const other of SEGMENTS.filter((s) => s.code !== seg)) {
+    // Other segment names may appear in the filter dropdown, but not in a data cell.
+    if (new RegExp(`<td class="lead">${other.name}</td>`).test(body)) {
+      throw new Error(`filter leaked ${other.name} rows`);
+    }
+  }
+});
+
+await t('GET /data.csv returns parseable CSV with a header', async () => {
+  const res = await fetch(`${BASE}/data.csv`);
+  if (res.status !== 200) throw new Error('status ' + res.status);
+  if (!(res.headers.get('content-type') ?? '').includes('csv')) {
+    throw new Error('wrong content-type: ' + res.headers.get('content-type'));
+  }
+  const text = await res.text();
+  const lines = text.trim().split('\n');
+  if (lines[0] !== 'month,week,segment,metric,level,value,note,entered_by,entered_at') {
+    throw new Error('unexpected header: ' + lines[0]);
+  }
+  if (lines.length < 50) throw new Error('only ' + (lines.length - 1) + ' data rows');
+  // Column count must be stable across rows (quoting handled correctly).
+  const cols = (line) => (line.match(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/g) ?? []).length + 1;
+  for (const line of lines.slice(1, 40)) {
+    if (cols(line) !== 9) throw new Error('ragged row: ' + line);
+  }
+  console.log(`       (${lines.length - 1} CSV rows)`);
+});
+
+await t('GET /ask renders the question box and examples', () =>
+  get(`/ask?week=${WID}`, ['Ask about the data', 'Answered straight from the database']));
+
+await t('ask: "what changed this week" answers from the data, no model', async () => {
+  const body = await get(`/ask?week=${WID}&q=${encodeURIComponent('what changed this week?')}`);
+  if (!body.includes('from the data')) throw new Error('did not answer deterministically');
+  if (/Answered by a model/.test(body)) throw new Error('should not have called the model');
+});
+
+await t('ask: worst-on-a-metric ranks within the sub-team only', async () => {
+  const seg = SEGMENTS[1];
+  const body = await get(
+    `/ask?week=${WID}&q=${encodeURIComponent(`who is worst on setup complete in ${seg.name}?`)}`
+  );
+  if (!body.includes('from the data')) throw new Error('not answered deterministically');
+  if (!/weakest/.test(body)) throw new Error('no ranking answer');
+  if (!body.includes('never compared across segments')) {
+    throw new Error('missing the within-segment caveat');
+  }
+});
+
+await t('ask: a rep name returns that rep across their sub-teams', async () => {
+  const rep = dbReps[0];
+  const body = await get(`/ask?week=${WID}&q=${encodeURIComponent(`how is ${rep.name} doing?`)}`);
+  if (!body.includes(esc(rep.name))) throw new Error('rep not named in the answer');
+  if (!body.includes('from the data')) throw new Error('not answered deterministically');
+});
+
+await t('ask: a metric name returns it by sub-team', async () => {
+  const body = await get(`/ask?week=${WID}&q=${encodeURIComponent('how is engagement doing?')}`);
+  if (!body.includes('from the data')) throw new Error('not answered deterministically');
+  for (const s of SEGMENTS) {
+    if (!body.includes(esc(s.name))) throw new Error(`missing ${s.name}`);
+  }
+});
+
+await t('ask: lower-is-better metrics say so', async () => {
+  const body = await get(
+    `/ask?week=${WID}&q=${encodeURIComponent('who is best on 90-day cancellation rate?')}`
+  );
+  if (!/Lower is better/.test(body)) throw new Error('did not flag the direction');
+});
+
+await t('ask: missing-data question lists blocked metrics', async () => {
+  const body = await get(`/ask?week=${WID}&q=${encodeURIComponent('which metrics are missing data?')}`);
+  if (!body.includes('from the data')) throw new Error('not answered deterministically');
+  if (!/Blocked because the source cannot supply/.test(body)) throw new Error('no blocked list');
+});
+
+await t('ask: an unrecognised question degrades honestly without a key', async () => {
+  const hadKey = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    const body = await get(
+      `/ask?week=${WID}&q=${encodeURIComponent('what is the airspeed velocity of an unladen swallow')}`
+    );
+    if (!/can't answer that one from the data/.test(body)) {
+      throw new Error('did not fall back honestly');
+    }
+    if (/Answered by a model/.test(body)) throw new Error('claimed a model answer with no key');
+  } finally {
+    if (hadKey) process.env.ANTHROPIC_API_KEY = hadKey;
+  }
+});
+
+await t('ask with no question renders no answer block', async () => {
+  const body = await get(`/ask?week=${WID}`);
+  if (/from the data<\/span>/.test(body)) throw new Error('answered a question nobody asked');
+});
+
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

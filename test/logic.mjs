@@ -31,6 +31,7 @@ const M = Object.fromEntries(
 );
 const HYDRATED = Object.values(M);
 import { gridToNotion } from '../lib/notion-export.js';
+import { detectAnomalies, ANOMALY_KINDS, summariseAnomalies } from '../lib/anomalies.js';
 
 let pass = 0;
 const t = (name, fn) => {
@@ -374,6 +375,214 @@ t('explained moves rank below unexplained ones of equal size', () => {
 });
 t('empty grid produces an empty agenda, no crash', () => {
   assert.deepEqual(agendaFor([]), []);
+});
+
+console.log('\n== anomaly detection ==');
+
+const A_WEEKS = [
+  { id: 1, month: '2026-07', week_no: 1, start_date: '2026-07-06', label: 'Jul W1' },
+  { id: 2, month: '2026-07', week_no: 2, start_date: '2026-07-13', label: 'Jul W2' },
+  { id: 3, month: '2026-07', week_no: 3, start_date: '2026-07-20', label: 'Jul W3' },
+  { id: 4, month: '2026-08', week_no: 1, start_date: '2026-08-03', label: 'Aug W1' },
+  { id: 5, month: '2026-08', week_no: 2, start_date: '2026-08-10', label: 'Aug W2' },
+  { id: 6, month: '2026-08', week_no: 3, start_date: '2026-08-17', label: 'Aug W3' },
+];
+const A_SEG = [SEGMENTS[1]]; // SMB only, to keep fixtures readable
+
+function detect(repEntries, teamEntries, { week = A_WEEKS[5], flags = new Map() } = {}) {
+  return detectAnomalies({
+    metrics: HYDRATED, segments: A_SEG, reps, weeks: A_WEEKS, week,
+    repValues: new Map(repEntries), teamValues: new Map(teamEntries),
+    flagsByRep: flags, asOf: new Date('2026-12-01'),
+  });
+}
+// Give every rep a healthy account count so nothing is volume-suppressed.
+const accounts = (weekId, n = 60) =>
+  reps.map((r) => [`${weekId}|SMB|accounts|${r.id}`, n]);
+
+t('every anomaly kind has a label and a plain-language blurb', () => {
+  for (const k of ['wow', 'spread', 'mom', 'sustained', 'drift']) {
+    assert.ok(ANOMALY_KINDS[k]?.label, `${k} missing label`);
+    assert.ok(ANOMALY_KINDS[k]?.blurb.length > 40, `${k} blurb too thin`);
+  }
+});
+
+t('a 25-point one-week drop is reported with plain language and a next step', () => {
+  const id = reps[0].id;
+  const a = detect([
+    ...accounts(5), ...accounts(6),
+    [`5|SMB|setup_complete_30d|${id}`, 40],
+    [`6|SMB|setup_complete_30d|${id}`, 15],
+  ], []);
+  const hit = a.find((x) => x.kind === 'wow' && x.rep?.id === id);
+  assert.ok(hit, 'expected a week-over-week anomaly');
+  assert.equal(hit.good, false);
+  assert.match(hit.plain, /Last week 40%, this week 15%/);
+  assert.match(hit.plain, /real deterioration/);
+  assert.ok(hit.soWhat.length > 10, 'should say what to do');
+  assert.ok(hit.severity > 0 && hit.severity <= 100);
+  assert.equal(hit.evidence.length, 3);
+});
+
+t('a one-week move in the good direction is labelled good, not a problem', () => {
+  const id = reps[0].id;
+  const a = detect([
+    ...accounts(5), ...accounts(6),
+    [`5|SMB|cancellation_90d|${id}`, 25],
+    [`6|SMB|cancellation_90d|${id}`, 8],
+  ], []);
+  const hit = a.find((x) => x.kind === 'wow' && x.rep?.id === id);
+  assert.ok(hit, 'a big churn improvement should still be surfaced');
+  assert.equal(hit.good, true, 'churn falling 17 points is good, not bad');
+  assert.match(hit.soWhat, /repeated|copy/i);
+});
+
+t('wide spread within a sub-team is detected and names best and worst', () => {
+  // Range 0 -> 60 = 60 points, well over 2x the 10-point threshold.
+  const vals = [0, 10, 20, 30, 45, 60];
+  const entries = [...accounts(6)];
+  vals.forEach((v, i) => entries.push([`6|SMB|setup_complete_30d|${reps[i].id}`, v]));
+  const a = detect(entries, []);
+  const hit = a.find((x) => x.kind === 'spread');
+  assert.ok(hit, 'expected a spread anomaly');
+  assert.equal(hit.spread.reps, 6);
+  assert.equal(hit.spread.range, 60);
+  assert.match(hit.plain, /same kind of account/);
+  assert.ok(hit.soWhat.includes(reps[5].name), 'should name the strongest rep');
+  assert.ok(hit.soWhat.includes(reps[0].name), 'should name the weakest rep');
+});
+
+t('a tight sub-team produces no spread anomaly', () => {
+  const entries = [...accounts(6)];
+  [30, 32, 31, 33, 30, 34].forEach((v, i) =>
+    entries.push([`6|SMB|setup_complete_30d|${reps[i].id}`, v])
+  );
+  assert.equal(detect(entries, []).filter((x) => x.kind === 'spread').length, 0);
+});
+
+t('spread respects direction — best is the LOWEST on a lower-is-better metric', () => {
+  const entries = [...accounts(6)];
+  [2, 10, 18, 26, 34, 42].forEach((v, i) =>
+    entries.push([`6|SMB|cancellation_90d|${reps[i].id}`, v])
+  );
+  const hit = detect(entries, []).find((x) => x.kind === 'spread');
+  assert.ok(hit);
+  assert.ok(hit.soWhat.startsWith(reps[0].name), 'lowest churn is the best performer');
+});
+
+t('spread ignores reps whose percentage rests on too few accounts', () => {
+  const entries = [];
+  // Four solid reps, tightly grouped; one rep at 100% on a single account.
+  [30, 31, 32, 33].forEach((v, i) => {
+    entries.push([`6|SMB|setup_complete_30d|${reps[i].id}`, v]);
+    entries.push([`6|SMB|accounts|${reps[i].id}`, 60]);
+  });
+  entries.push([`6|SMB|setup_complete_30d|${reps[4].id}`, 100]);
+  entries.push([`6|SMB|accounts|${reps[4].id}`, 1]);
+  const spread = detect(entries, []).filter((x) => x.kind === 'spread');
+  assert.equal(spread.length, 0, '100% of one account must not create a fake spread');
+});
+
+t('month over month compares month averages at team level', () => {
+  const team = [
+    ['1|SMB|setup_complete_30d', 50], ['2|SMB|setup_complete_30d', 52], ['3|SMB|setup_complete_30d', 48],
+    ['4|SMB|setup_complete_30d', 30], ['5|SMB|setup_complete_30d', 28], ['6|SMB|setup_complete_30d', 32],
+  ];
+  const hit = detect([], team).find((x) => x.kind === 'mom');
+  assert.ok(hit, 'expected a month-over-month anomaly');
+  assert.equal(hit.good, false);
+  assert.match(hit.plain, /50% last month and 30% this month/);
+  assert.match(hit.maturity ?? '', /equal maturity/);
+});
+
+t('three weeks moving the same way is flagged as a trend, not noise', () => {
+  // Each step is only 4 points — under the discuss threshold on its own.
+  const team = [
+    ['4|SMB|setup_complete_30d', 40],
+    ['5|SMB|setup_complete_30d', 36],
+    ['6|SMB|setup_complete_30d', 32],
+  ];
+  const hit = detect([], team).find((x) => x.kind === 'sustained');
+  assert.ok(hit, 'a consistent run should surface even when each step is small');
+  assert.equal(hit.good, false);
+  assert.match(hit.plain, /consecutive weeks/);
+  assert.equal(hit.evidence.length, 3);
+});
+
+t('a team figure that contradicts its rep rows is flagged', () => {
+  const entries = [...accounts(6)];
+  [30, 31, 32, 33, 30].forEach((v, i) =>
+    entries.push([`6|SMB|setup_complete_30d|${reps[i].id}`, v])
+  );
+  const hit = detect(entries, [['6|SMB|setup_complete_30d', 75]]).find((x) => x.kind === 'drift');
+  assert.ok(hit, 'expected a drift anomaly');
+  assert.match(hit.plain, /does not match|gap of/);
+  assert.match(hit.soWhat, /which is right/);
+});
+
+t('a team figure close to its rep rows is not flagged', () => {
+  const entries = [...accounts(6)];
+  [30, 31, 32, 33, 30].forEach((v, i) =>
+    entries.push([`6|SMB|setup_complete_30d|${reps[i].id}`, v])
+  );
+  assert.equal(
+    detect(entries, [['6|SMB|setup_complete_30d', 33]]).filter((x) => x.kind === 'drift').length,
+    0
+  );
+});
+
+t('anomalies come back ranked worst-first and carry stable ids', () => {
+  const id0 = reps[0].id, id1 = reps[1].id;
+  const a = detect([
+    ...accounts(5), ...accounts(6),
+    [`5|SMB|setup_complete_30d|${id0}`, 60], [`6|SMB|setup_complete_30d|${id0}`, 10], // 50pt
+    [`5|SMB|setup_complete_30d|${id1}`, 40], [`6|SMB|setup_complete_30d|${id1}`, 28], // 12pt
+  ], []);
+  const sev = a.map((x) => x.severity);
+  assert.deepEqual(sev, [...sev].sort((x, y) => y - x), 'must be sorted by severity');
+  assert.equal(new Set(a.map((x) => x.id)).size, a.length, 'ids must be unique');
+});
+
+t('explained moves are ranked below unexplained ones of the same size', () => {
+  const explained = reps[0], plain = reps[1];
+  const entries = [
+    ...accounts(5), ...accounts(6),
+    [`5|SMB|setup_complete_30d|${explained.id}`, 40], [`6|SMB|setup_complete_30d|${explained.id}`, 15],
+    [`5|SMB|data_entry_30d|${plain.id}`, 40], [`6|SMB|data_entry_30d|${plain.id}`, 15],
+  ];
+  const flags = new Map([[explained.name, [{ kind: 'out_medical', note: 'On medical leave.' }]]]);
+  const a = detect(entries, [], { flags });
+  const iExplained = a.findIndex((x) => x.rep?.id === explained.id && x.kind === 'wow');
+  const iPlain = a.findIndex((x) => x.rep?.id === plain.id && x.kind === 'wow');
+  assert.ok(iExplained > iPlain, 'a medically-explained drop should rank lower');
+  assert.match(a[iExplained].context.join(' '), /medical leave/);
+});
+
+t('summary splits good from bad and surfaces the five worst', () => {
+  const entries = [...accounts(5), ...accounts(6)];
+  reps.slice(0, 8).forEach((r, i) => {
+    entries.push([`5|SMB|setup_complete_30d|${r.id}`, 60]);
+    entries.push([`6|SMB|setup_complete_30d|${r.id}`, 60 - (i + 2) * 6]);
+  });
+  const a = detect(entries, []);
+  const s = summariseAnomalies(a);
+  assert.equal(s.total, a.length);
+  assert.equal(s.bad + s.good, s.total);
+  assert.ok(s.worst.length <= 5);
+  assert.ok(s.worst.every((x) => !x.good), 'worst list must contain only problems');
+  assert.ok(s.byKind.wow.total > 0);
+});
+
+t('an empty grid produces no anomalies', () => {
+  assert.deepEqual(detect([], []), []);
+});
+
+t('context metrics never produce spread anomalies', () => {
+  const entries = [];
+  [1, 20, 40, 60, 90, 120].forEach((v, i) =>
+    entries.push([`6|SMB|accounts|${reps[i].id}`, v])
+  );
+  assert.equal(detect(entries, []).filter((x) => x.kind === 'spread').length, 0);
 });
 
 console.log('\n== formatting ==');

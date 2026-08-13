@@ -41,6 +41,8 @@ export function navLinks(active, { weekId, month } = {}) {
   const items = [
     ['fill', `/fill${weekId ? `?week=${weekId}` : ''}`, 'Enter data'],
     ['insights', `/insights${weekId ? `?week=${weekId}` : ''}`, 'Insights'],
+    ['ask', `/ask${weekId ? `?week=${weekId}` : ''}`, 'Ask'],
+    ['data', `/data${month ? `?month=${month}` : ''}`, 'All data'],
     ['team', `/team${month ? `?month=${month}` : ''}`, 'Team grid'],
     ['reps', '/reps', 'Reps'],
     ['trends', '/trends', 'Trends'],

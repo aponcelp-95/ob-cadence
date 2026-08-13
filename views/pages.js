@@ -312,7 +312,7 @@ function gridPanel(grid, { editable, segment }) {
 
 // --------------------------------------------------------------- /insights
 
-export function insightsPage({ week, weeks, agenda, highlights, lowlights, teamMoves, coverage, meetingNote, editTrail }) {
+export function insightsPage({ week, weeks, agenda, highlights, lowlights, teamMoves, coverage, meetingNote, editTrail, anomalies = [], anomalySummary = null, anomalyKinds = {} }) {
   const nav = navLinks('insights', { weekId: week.id, month: week.month });
   const subnav = weekPicker({ weeks, current: week, path: '/insights' });
 
@@ -350,10 +350,15 @@ export function insightsPage({ week, weeks, agenda, highlights, lowlights, teamM
       <div class="sub"><a href="/gaps?week=${week.id}">what is missing</a></div></div>
   </div>
 
+  <h2 class="section">Anomalies <span class="chip">${anomalies.length}</span></h2>
+  <p class="lede">Five kinds of "this looks wrong", each explained in plain language with what to do
+  about it. Ranked by size so the worst thing is first, whatever kind it is.</p>
+  ${anomalySummary ? anomaliesSection({ anomalies, summary: anomalySummary, kinds: anomalyKinds, week }) : ''}
+
   ${
     teamMoves.length
       ? `<h2 class="section">Team-level moves</h2><div class="panel">${teamMoves.map(agendaItem).join('')}</div>`
-      : `<div class="notice"><strong>Team-level numbers are flat.</strong> Nothing moved enough to report — expected, and the same conclusion as the Aug 10 standup.</div>`
+      : `<div class="notice"><strong>Team-level numbers are flat.</strong> Nothing moved enough to report at sub-team level this week.</div>`
   }
 
   <h2 class="section">Walk the grid <span class="chip">${agenda.length} items</span></h2>
@@ -924,6 +929,258 @@ export function exportPage({ month, segment, segments, markdown, weeks, week }) 
   <pre class="export" id="md">${esc(markdown)}</pre>`;
 
   return layout({ title: 'Copy for Notion', nav, subnav, body });
+}
+
+// ------------------------------------------------------------- anomaly cards
+
+function anomalyCard(a) {
+  const tone = a.good ? 'up' : 'down';
+  const badge = a.good ? '🟢' : a.severity >= 66 ? '🔴' : '🟠';
+  return `<div class="anom ${tone}">
+    <div class="anom-head">
+      <span class="anom-badge">${badge}</span>
+      <strong>${esc(a.title)}</strong>
+      ${segChip(a.segment)}
+      ${a.rep ? `<a class="chip" href="/rep/${a.rep.id}">${esc(a.rep.name)}</a>` : '<span class="chip">sub-team</span>'}
+      <span class="anom-sev" title="Relative size, 0–100">${a.severity}</span>
+    </div>
+    <p class="anom-plain">${esc(a.plain)}</p>
+    ${a.soWhat ? `<p class="anom-so"><strong>What to do:</strong> ${esc(a.soWhat)}</p>` : ''}
+    ${
+      a.evidence?.length
+        ? `<div class="anom-ev">${a.evidence
+            .map((e) => `<span><em>${esc(e.label)}</em>${esc(e.value)}</span>`)
+            .join('')}</div>`
+        : ''
+    }
+    ${
+      a.context?.length
+        ? `<p class="anom-ctx"><strong>Read with context:</strong> ${a.context.map(esc).join(' ')}</p>`
+        : ''
+    }
+    ${a.maturity ? `<p class="anom-ctx"><strong>Caveat:</strong> ${esc(a.maturity)}</p>` : ''}
+  </div>`;
+}
+
+export function anomaliesSection({ anomalies, summary, kinds, week }) {
+  if (!anomalies.length) {
+    return `<div class="notice"><strong>No anomalies in ${esc(week.label)}.</strong>
+      Nothing moved 10+ points week over week, no sub-team is unusually spread, no month-over-month
+      gap is large enough to call out, and no team figure disagrees with its rep rows.</div>`;
+  }
+
+  const order = ['wow', 'spread', 'mom', 'sustained', 'drift'];
+  const byKind = {};
+  for (const a of anomalies) (byKind[a.kind] ??= []).push(a);
+
+  return `
+  <div class="grid3">
+    ${order
+      .filter((k) => byKind[k]?.length)
+      .map(
+        (k) => `<div class="stat">
+          <div class="k">${esc(kinds[k].label)}</div>
+          <div class="n">${byKind[k].length}</div>
+          <div class="sub">${byKind[k].filter((a) => !a.good).length} need attention</div>
+        </div>`
+      )
+      .join('')}
+  </div>
+
+  ${
+    summary.worst.length
+      ? `<h2 class="section">Start here</h2>
+         <p class="lede">The five biggest problems in ${esc(week.label)}, ranked across every kind
+         of anomaly rather than metric by metric.</p>
+         <div class="panel pad">${summary.worst.map(anomalyCard).join('')}</div>`
+      : ''
+  }
+
+  ${order
+    .filter((k) => byKind[k]?.length)
+    .map(
+      (k) => `<h2 class="section">${esc(kinds[k].label)} <span class="chip">${byKind[k].length}</span></h2>
+      <div class="notice">${esc(kinds[k].blurb)}</div>
+      <div class="panel pad">${byKind[k].map(anomalyCard).join('')}</div>`
+    )
+    .join('')}`;
+}
+
+// ------------------------------------------------------------------- /data
+
+export function dataPage({ rows, truncated, filters, months, segments, metrics, reps, weeks, queryString }) {
+  const nav = navLinks('data', { month: filters.month });
+  const opt = (v, label, selected) =>
+    `<option value="${esc(v)}"${selected === v ? ' selected' : ''}>${esc(label)}</option>`;
+
+  const body = `
+  <h1>All data</h1>
+  <p class="lede">Every value in the database, filterable and exportable. This is the raw record —
+  one row per number entered, at rep or sub-team level, with who entered it and when.</p>
+
+  <div class="panel pad">
+    <form method="get" action="/data" class="grid3">
+      <label class="field">Month
+        <select name="month">${opt('', 'All', filters.month)}${months
+          .map((m) => opt(m, monthName(m), filters.month))
+          .join('')}</select></label>
+      <label class="field">Week
+        <select name="week">${opt('', 'All', filters.week)}${weeks
+          .map((w) => opt(String(w.id), w.label, filters.week))
+          .join('')}</select></label>
+      <label class="field">Sub-team
+        <select name="segment">${opt('', 'All', filters.segment)}${segments
+          .map((s) => opt(s.code, s.name, filters.segment))
+          .join('')}</select></label>
+      <label class="field">Metric
+        <select name="metric">${opt('', 'All', filters.metric)}${metrics
+          .map((m) => opt(m.key, `${m.n}. ${typeof m.label === 'string' ? m.label : m.label.SMB}`, filters.metric))
+          .join('')}</select></label>
+      <label class="field">Rep
+        <select name="rep">${opt('', 'All', filters.rep)}${reps
+          .map((r) => opt(String(r.id), r.name, filters.rep))
+          .join('')}</select></label>
+      <label class="field">Level
+        <select name="scope">${opt('', 'Rep and sub-team', filters.scope)}${opt('rep', 'Rep only', filters.scope)}${opt('team', 'Sub-team only', filters.scope)}</select></label>
+    </form>
+    <div style="height:12px"></div>
+    <button class="primary" onclick="this.closest('.pad').querySelector('form').submit()">Apply filters</button>
+    <a class="btn" href="/data">Clear</a>
+    <a class="btn" href="/data.csv${queryString ? '?' + queryString : ''}">Download CSV</a>
+    <span class="metric-def" style="margin-left:10px">${rows.length} row${rows.length === 1 ? '' : 's'}${
+      truncated ? ' (capped — narrow the filters to see the rest)' : ''
+    }</span>
+  </div>
+
+  ${
+    rows.length === 0
+      ? empty('No rows match those filters.')
+      : `<div class="panel"><div class="scroll"><table class="grid">
+        <thead><tr>
+          <th class="rep">Week</th><th style="text-align:left">Sub-team</th>
+          <th style="text-align:left">Metric</th><th style="text-align:left">Level</th>
+          <th>Value</th><th style="text-align:left">Note</th>
+          <th style="text-align:left">Entered by</th>
+        </tr></thead>
+        <tbody>
+        ${rows
+          .map(
+            (r) => `<tr>
+            <td class="rep">${esc(r.week)}</td>
+            <td class="lead">${esc(r.segment)}</td>
+            <td class="lead">${esc(r.metric)}</td>
+            <td class="lead">${r.rep ? esc(r.rep) : '<em>sub-team total</em>'}</td>
+            <td><span class="val">${r.value === null ? '—' : esc(String(r.value))}</span></td>
+            <td class="lead">${esc(r.note ?? '')}</td>
+            <td class="lead">${esc(r.filled_by ?? '')}</td>
+          </tr>`
+          )
+          .join('')}
+        </tbody></table></div></div>`
+  }`;
+
+  return layout({ title: 'All data', nav, body });
+}
+
+// -------------------------------------------------------------------- /ask
+
+export function askPage({ week, weeks, question, result, llm, examples, llmAvailable }) {
+  const nav = navLinks('ask', { weekId: week.id, month: week.month });
+  const subnav = weekPicker({ weeks, current: week, path: '/ask' });
+
+  const answerBlock = () => {
+    if (!question) return '';
+    if (result) {
+      return `<div class="panel">
+        <header><h3>${esc(result.headline)}</h3><span class="chip ok">from the data</span></header>
+        <div class="pad">
+          ${result.body ? `<p class="anom-plain" style="white-space:pre-wrap">${esc(result.body)}</p>` : ''}
+          ${
+            result.rows?.length
+              ? `<div class="scroll"><table class="grid"><thead><tr>${Object.keys(result.rows[0])
+                  .filter((k) => k !== 'meets' && k !== 'weeks')
+                  .map((k) => `<th style="text-align:left">${esc(k)}</th>`)
+                  .join('')}${result.rows[0].weeks ? (result.weekLabels ?? []).map((l) => `<th>${esc(l)}</th>`).join('') : ''}</tr></thead>
+                <tbody>${result.rows
+                  .map(
+                    (r) =>
+                      `<tr>${Object.entries(r)
+                        .filter(([k]) => k !== 'meets' && k !== 'weeks')
+                        .map(([, v]) => `<td style="text-align:left">${esc(String(v))}</td>`)
+                        .join('')}${
+                        r.weeks
+                          ? r.weeks.map((w) => `<td>${esc(w.value)}</td>`).join('')
+                          : ''
+                      }</tr>`
+                  )
+                  .join('')}</tbody></table></div>`
+              : ''
+          }
+          ${result.anomalies?.length ? result.anomalies.map(anomalyCard).join('') : ''}
+        </div>
+      </div>`;
+    }
+    if (llm?.answer) {
+      return `<div class="panel">
+        <header><h3>Answer</h3><span class="chip">${esc(llm.model ?? 'model')}</span></header>
+        <div class="pad"><p class="anom-plain" style="white-space:pre-wrap">${esc(llm.answer)}</p>
+        <p class="metric-def" style="margin-top:12px">Answered by a model reading the same data you
+        can see in <a href="/data">All data</a>. Check any figure that would change a decision.</p></div>
+      </div>`;
+    }
+    if (llm?.error) {
+      return `<div class="notice bad"><strong>Could not answer that.</strong> ${esc(llm.error)}</div>`;
+    }
+    return `<div class="notice warn">
+      <strong>I can't answer that one from the data on my own.</strong>
+      ${
+        llmAvailable
+          ? 'Try rephrasing it, or use one of the examples below.'
+          : `Free-form questions need an <code>ANTHROPIC_API_KEY</code> set on the app. Without it,
+             I can still answer the shapes listed below — those run straight against the database.`
+      }
+    </div>`;
+  };
+
+  const body = `
+  <h1>Ask about the data</h1>
+  <p class="lede">Questions about outliers, rankings, a single rep, or a single metric are answered
+  directly from the database — no model involved, so the numbers are exactly what is stored.
+  ${
+    llmAvailable
+      ? 'Anything else goes to a model that is given the same data to read.'
+      : 'Free-form questions need an API key configured.'
+  }</p>
+
+  <div class="panel pad">
+    <form method="get" action="/ask">
+      <input type="hidden" name="week" value="${week.id}">
+      <input type="text" name="q" value="${esc(question ?? '')}" placeholder="e.g. who is weakest on Setup Complete in SMB?"
+        style="width:100%;font-size:15px;padding:10px 12px" autofocus>
+      <div style="height:10px"></div>
+      <button class="primary" type="submit">Ask</button>
+      <span class="metric-def" style="margin-left:10px">Answering against ${esc(week.label)}</span>
+    </form>
+  </div>
+
+  ${answerBlock()}
+
+  <h2 class="section">Answered straight from the database</h2>
+  <div class="panel pad">
+    <div class="jump">${examples
+      .map((e) => `<a href="/ask?week=${week.id}&q=${encodeURIComponent(e)}">${esc(e)}</a>`)
+      .join('')}</div>
+    <div style="height:14px"></div>
+    <dl class="kv">
+      <dt>Outliers</dt><dd>"what changed this week", "what looks wrong", "any anomalies"</dd>
+      <dt>Rankings</dt><dd>"who is best/worst on &lt;metric&gt;", optionally "in &lt;sub-team&gt;"</dd>
+      <dt>One rep</dt><dd>A rep's name, or a nickname the team uses</dd>
+      <dt>One metric</dt><dd>A metric name — returns it by sub-team across the month</dd>
+      <dt>Coverage</dt><dd>"what's missing", "which metrics have no data"</dd>
+    </dl>
+  </div>`;
+
+  return layout({ title: 'Ask', nav, subnav, body });
 }
 
 export function emptyPage() {

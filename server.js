@@ -12,7 +12,10 @@ import {
   buildSegmentMonth, buildInsights, buildRepView, buildTrends,
   getActionItems, getReferenceNotes, getMeetingNote, getEditTrail,
   buildGapReport, monthWeeksFor, getMetrics, getRepAliases, clearMetricCache,
+  buildAnomalyView, buildDataRows,
 } from './lib/queries.js';
+import { ANOMALY_KINDS } from './lib/anomalies.js';
+import { resolveQuestion, askClaude, EXAMPLE_QUESTIONS } from './lib/ask.js';
 import { seed } from './db/seed.js';
 import {
   segmentMonthToNotion, monthPreamble,
@@ -290,9 +293,10 @@ app.get('/insights', wrap(async (req, res) => {
   const week = await resolveWeek(req);
   if (noWeek(res, week)) return;
   const ins = await buildInsights({ weekId: week.id });
-  const [meetingNote, editTrail] = await Promise.all([
+  const [meetingNote, editTrail, anom] = await Promise.all([
     getMeetingNote(week.id),
     getEditTrail(week.id),
+    buildAnomalyView({ weekId: week.id }),
   ]);
 
   // Attach weekId so agenda links can deep-link into the grid.
@@ -307,8 +311,103 @@ app.get('/insights', wrap(async (req, res) => {
       teamMoves: ins.teamMoves,
       coverage: ins.coverage,
       meetingNote, editTrail,
+      anomalies: anom.anomalies,
+      anomalySummary: anom.summary,
+      anomalyKinds: ANOMALY_KINDS,
     })
   );
+}));
+
+// ---------------------------------------------------------------------- ask
+
+app.get('/ask', wrap(async (req, res) => {
+  const week = await resolveWeek(req);
+  if (noWeek(res, week)) return;
+  const weeks = await getWeeks();
+  const question = (req.query.q ?? '').toString().trim();
+
+  const view = await buildAnomalyView({ weekId: week.id });
+  const aliases = await getRepAliases();
+  const ctx = { ...view, aliases, week };
+
+  let result = null;
+  let llm = null;
+  if (question) {
+    result = resolveQuestion(question, ctx);
+    if (!result) {
+      const out = await askClaude(question, ctx);
+      llm = out.available ? out : null;
+    }
+  }
+
+  res.send(
+    V.askPage({
+      week, weeks, question, result, llm,
+      examples: EXAMPLE_QUESTIONS,
+      llmAvailable: Boolean(process.env.ANTHROPIC_API_KEY),
+    })
+  );
+}));
+
+// --------------------------------------------------------------------- data
+
+function dataFilters(req) {
+  return {
+    month: (req.query.month ?? '').toString() || null,
+    week: (req.query.week ?? '').toString() || null,
+    segment: (req.query.segment ?? '').toString() || null,
+    metric: (req.query.metric ?? '').toString() || null,
+    rep: (req.query.rep ?? '').toString() || null,
+    scope: (req.query.scope ?? '').toString() || null,
+  };
+}
+
+app.get('/data', wrap(async (req, res) => {
+  const filters = dataFilters(req);
+  const [allWeeks, segments, reps, metrics] = await Promise.all([
+    getWeeks(), getSegments(), getReps(), getMetrics(),
+  ]);
+  const months = [...new Set(allWeeks.map((w) => w.month))].sort();
+
+  const { rows: dataRows, truncated } = await buildDataRows({
+    month: filters.month, weekId: filters.week, segment: filters.segment,
+    metric: filters.metric, rep: filters.rep, scope: filters.scope,
+  });
+
+  const qs = new URLSearchParams(
+    Object.entries(filters).filter(([, v]) => v)
+  ).toString();
+
+  res.send(
+    V.dataPage({
+      rows: dataRows, truncated, filters, months, segments, metrics, reps,
+      weeks: allWeeks, queryString: qs,
+    })
+  );
+}));
+
+app.get('/data.csv', wrap(async (req, res) => {
+  const filters = dataFilters(req);
+  const { rows: dataRows } = await buildDataRows({
+    month: filters.month, weekId: filters.week, segment: filters.segment,
+    metric: filters.metric, rep: filters.rep, scope: filters.scope,
+    limit: 100000,
+  });
+
+  const esc = (v) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['month', 'week', 'segment', 'metric', 'level', 'value', 'note', 'entered_by', 'entered_at'];
+  const body = dataRows.map((r) =>
+    [r.month, r.week, r.segment, r.metric, r.rep ?? 'TEAM', r.value, r.note, r.filled_by, r.filled_at]
+      .map(esc)
+      .join(',')
+  );
+
+  res.type('text/csv')
+    .set('Content-Disposition', 'attachment; filename="ob-cadence-data.csv"')
+    .send([header.join(','), ...body].join('\n'));
 }));
 
 // --------------------------------------------------------------------- team
