@@ -23,7 +23,8 @@ const t = async (name, fn) => {
   catch (e) { fail++; console.log('  FAIL ' + name + '\n       ' + (e.message || e).toString().split('\n')[0]); }
 };
 
-const { one } = await import(`${ROOT}/lib/db.js`);
+const { one, rows } = await import(`${ROOT}/lib/db.js`);
+const { esc } = await import(`${ROOT}/views/layout.js`);
 
 // NOTE: no schema applied here and no seed — the server must bootstrap itself,
 // exactly as it does against a fresh DeployBay Postgres.
@@ -84,6 +85,78 @@ for (const p of LIST_PAGES) {
     if (!body.includes('Operational Cadence')) throw new Error('page did not render');
   });
 }
+
+// The database is unreachable from outside the platform network, so the browser
+// importer is the real loading path. Prove it end to end.
+console.log('\n== browser import path ==');
+
+await t('/import renders the importer, not the empty state', async () => {
+  const body = await noFiveHundred('/import');
+  if (!body.includes('Import dataset')) throw new Error('importer did not render');
+  if (body.includes('Nothing imported yet')) throw new Error('guard swallowed /import');
+  if (!body.includes('This database is empty')) throw new Error('did not report an empty database');
+});
+
+await t('POST /api/import rejects a payload that is not a dataset', async () => {
+  for (const bad of [{}, { REPS: [] }, { REPS: 'x', WEEKS: [] }, null]) {
+    const res = await fetch(BASE + '/api/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bad),
+    });
+    if (res.status !== 400) throw new Error(`expected 400 for ${JSON.stringify(bad)}, got ${res.status}`);
+  }
+});
+
+let imported;
+await t('POST /api/import loads a dataset into an empty database', async () => {
+  const mod = await import(`${ROOT}/db/seed-data.example.js`);
+  const payload = Object.fromEntries(Object.entries(mod).filter(([, v]) => v !== undefined));
+  const res = await fetch(BASE + '/api/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  imported = await res.json();
+  if (!res.ok) throw new Error(imported.error);
+  if (!imported.repCells) throw new Error('no rep cells written');
+  // Counts arrive as JSON; coerce rather than assume the driver's number type.
+  if (Number(imported.counts.reps) !== payload.REPS.length) {
+    throw new Error(`reps ${imported.counts.reps} != ${payload.REPS.length}`);
+  }
+  if (Number(imported.counts.weeks) !== payload.WEEKS.length) {
+    throw new Error(`weeks ${imported.counts.weeks} != ${payload.WEEKS.length}`);
+  }
+  console.log(`       (${imported.repCells} rep cells, ${imported.teamCells} team cells)`);
+});
+
+await t('the app comes alive immediately after import', async () => {
+  const body = await noFiveHundred('/');
+  if (body.includes('Nothing imported yet')) {
+    throw new Error('still showing the empty state — the guard did not reset');
+  }
+  if (!body.includes('Weekly cadence')) throw new Error('dashboard did not render');
+});
+
+await t('the grid renders real values straight after import', async () => {
+  const body = await noFiveHundred('/fill');
+  if (!body.includes('input class="cell"')) throw new Error('no editable cells');
+  const reps = await rows('SELECT name FROM reps ORDER BY sort LIMIT 3');
+  for (const r of reps) {
+    if (!body.includes(esc(r.name))) throw new Error(`rep ${r.name} missing from the grid`);
+  }
+});
+
+await t('re-importing is idempotent', async () => {
+  const before = await rows('SELECT count(*)::int n FROM rep_values');
+  const mod = await import(`${ROOT}/db/seed-data.example.js`);
+  const payload = Object.fromEntries(Object.entries(mod).filter(([, v]) => v !== undefined));
+  const res = await fetch(BASE + '/api/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error((await res.json()).error);
+  const after = await rows('SELECT count(*)::int n FROM rep_values');
+  if (before[0].n !== after[0].n) throw new Error(`${before[0].n} -> ${after[0].n}`);
+});
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
 process.exit(fail ? 1 : 0);

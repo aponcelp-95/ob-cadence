@@ -2,7 +2,7 @@
   "name": "ob-cadence-app",
   "version": "1.0.0",
   "private": true,
-  "description": "OB / IMP Operational Cadence — weekly per-rep and team KPI entry, trends and insights",
+  "description": "OB / IMP Operational Cadence \u2014 weekly per-rep and team KPI entry, trends and insights",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -12,9 +12,10 @@
     "migrate": "node db/migrate.js",
     "seed": "node db/seed.js",
     "reset": "node db/migrate.js --drop && node db/seed.js",
-    "test": "node test/logic.mjs && node test/smoke.mjs",
+    "test": "node test/logic.mjs && node test/smoke.mjs && node test/empty-state.mjs",
     "test:logic": "node test/logic.mjs",
-    "test:smoke": "node test/smoke.mjs"
+    "test:smoke": "node test/smoke.mjs",
+    "export-payload": "node scripts/export-payload.mjs"
   },
   "dependencies": {
     "express": "^4.19.2",

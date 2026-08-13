@@ -22,8 +22,17 @@ export async function loadSeedData() {
   return { data: mod, source: usePrivate ? 'seed-data.js' : 'seed-data.example.js' };
 }
 
-export async function seed({ verbose = true } = {}) {
-  const { data, source } = await loadSeedData();
+/**
+ * Seed the database.
+ *
+ * Pass `data` to seed from an in-memory dataset (used by the browser import,
+ * where the app writes the data from inside the network rather than requiring
+ * database access from outside). Otherwise the local seed-data file is used.
+ */
+export async function seed({ verbose = true, data: provided, sourceName } = {}) {
+  const { data, source } = provided
+    ? { data: provided, source: sourceName ?? 'browser import' }
+    : await loadSeedData();
 
   const {
     SEGMENT_META = {}, REPS = [], REP_ALIASES = {}, METRIC_DETAIL = {},

@@ -6,3 +6,6 @@ node_modules
 
 # Private seed data — real names, real numbers. Never commit.
 db/seed-data.js
+
+# Exported dataset for the browser importer — real names and figures.
+ob-cadence-dataset.json

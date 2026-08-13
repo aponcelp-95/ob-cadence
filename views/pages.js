@@ -935,17 +935,110 @@ export function emptyPage() {
     <p class="lede">The database is connected and the schema is in place, but no
     roster, metrics or weeks have been loaded, so there is nothing to show.</p>
 
+    <div class="banner todo">
+      <div><strong>Load the dataset from your browser.</strong>
+      The database is not reachable from outside this network, so the import runs
+      in here instead.</div>
+      <a class="btn primary" href="/import">Open the importer</a>
+    </div>
+
     <div class="panel pad">
-      <p><strong>To load the real dataset</strong> — run this from a machine that
-      has <code>db/seed-data.js</code> (it is git-ignored, so it only exists on
-      the laptop that created it):</p>
-      <pre class="export">DATABASE_URL='…' npm run seed</pre>
-      <p class="metric-def">Or put <code>DATABASE_URL</code> in a local
-      <code>.env</code> and just run <code>npm run seed</code>.</p>
-      <p style="margin-top:16px"><strong>Without that file</strong> the seed falls
-      back to <code>db/seed-data.example.js</code>, which is invented demo data —
-      useful for a look around, wrong for a real cadence.</p>
+      <p class="metric-def">If you are on a machine that can reach the database
+      directly and has <code>db/seed-data.js</code>, the command-line route also
+      works: <code>DATABASE_URL='…' npm run seed</code>.</p>
     </div>`,
+  });
+}
+
+export function importPage({ weeks, reps, result }) {
+  const hasData = weeks > 0 || reps > 0;
+  return layout({
+    title: 'Import dataset',
+    nav: navLinks(''),
+    body: `
+    <h1>Import dataset</h1>
+    <p class="lede">Generate the file on the machine that holds
+    <code>db/seed-data.js</code> with <code>npm run export-payload</code>, then
+    drop it here. The app writes it to the database from inside the network, so no
+    database credentials or VPN route are needed from your side.</p>
+
+    ${
+      hasData
+        ? `<div class="notice warn"><strong>This database already holds data</strong>
+           — ${reps} reps, ${weeks} weeks. Importing merges on top: values are
+           upserted by (week, segment, metric, rep), and rep flags, reference
+           notes and action items are replaced wholesale. Nothing you have typed
+           into the grid is deleted.</div>`
+        : `<div class="notice"><strong>This database is empty.</strong> The import
+           will populate the roster, metrics, weeks and values.</div>`
+    }
+
+    <div class="panel pad">
+      <label class="field">Choose <code>ob-cadence-dataset.json</code>
+        <input type="file" id="file" accept="application/json,.json">
+      </label>
+      <p class="metric-def" style="margin:10px 0">…or paste its contents:</p>
+      <textarea id="json" style="min-height:150px;font-family:var(--mono);font-size:11px"
+        placeholder='{"REPS":[…],"WEEKS":[…],"VALUES":{…}}'></textarea>
+      <div style="height:12px"></div>
+      <button class="primary" id="go">Import</button>
+      <span id="status" class="metric-def" style="margin-left:12px"></span>
+    </div>
+
+    <div class="panel pad">
+      <strong>What lands in the database</strong>
+      <dl class="kv" style="margin-top:8px">
+        <dt>Upserted</dt><dd>Segments, reps, aliases, metric detail, weeks, and every
+        rep/team value — keyed so a re-import updates rather than duplicates.</dd>
+        <dt>Replaced</dt><dd>Rep context flags, reference notes and action items.</dd>
+        <dt>Untouched</dt><dd>Anything typed into the grid, submit state, the edit
+        trail, and stuck-account notes.</dd>
+      </dl>
+    </div>`,
+    scripts: `<script>
+    (function () {
+      const fileEl = document.getElementById('file');
+      const jsonEl = document.getElementById('json');
+      const status = document.getElementById('status');
+      const go = document.getElementById('go');
+
+      fileEl.addEventListener('change', async () => {
+        const f = fileEl.files && fileEl.files[0];
+        if (!f) return;
+        status.textContent = 'Reading ' + f.name + '…';
+        jsonEl.value = await f.text();
+        status.textContent = f.name + ' loaded (' + Math.round(f.size / 1024) + ' KB). Press Import.';
+      });
+
+      go.addEventListener('click', async () => {
+        let payload;
+        try {
+          payload = JSON.parse(jsonEl.value);
+        } catch (e) {
+          status.textContent = 'That is not valid JSON: ' + e.message;
+          return;
+        }
+        go.disabled = true;
+        status.textContent = 'Importing…';
+        try {
+          const res = await fetch('/api/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const out = await res.json();
+          if (!res.ok) throw new Error(out.error || res.status);
+          status.innerHTML = 'Imported ' + out.repCells + ' rep cells and ' +
+            out.teamCells + ' team cells. Database now holds ' + out.counts.reps +
+            ' reps and ' + out.counts.weeks + ' weeks. <a href="/">Open the cadence →</a>';
+        } catch (e) {
+          status.textContent = 'Import failed: ' + e.message;
+        } finally {
+          go.disabled = false;
+        }
+      });
+    })();
+    </script>`,
   });
 }
 

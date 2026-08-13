@@ -11,8 +11,9 @@ import {
   getWeeks, getWeek, getReps, getSegments, getFlagsByRep, loadValues,
   buildSegmentMonth, buildInsights, buildRepView, buildTrends,
   getActionItems, getReferenceNotes, getMeetingNote, getEditTrail,
-  buildGapReport, monthWeeksFor, getMetrics, getRepAliases,
+  buildGapReport, monthWeeksFor, getMetrics, getRepAliases, clearMetricCache,
 } from './lib/queries.js';
+import { seed } from './db/seed.js';
 import {
   segmentMonthToNotion, monthPreamble,
 } from './lib/notion-export.js';
@@ -89,7 +90,7 @@ function noWeek(res, week) {
 // Until a dataset is imported there is nothing to render, so say so plainly
 // instead of throwing on the first missing row. Checked once, then cached.
 let seeded = false;
-const EMPTY_EXEMPT = new Set(['/healthz']);
+const EMPTY_EXEMPT = new Set(['/healthz', '/import', '/api/import']);
 const GUARD_DISABLED = process.env.SKIP_EMPTY_GUARD === '1';
 app.use(async (req, res, next) => {
   if (GUARD_DISABLED || seeded || EMPTY_EXEMPT.has(req.path)) return next();
@@ -531,6 +532,45 @@ app.post('/paste', wrap(async (req, res) => {
   );
 }));
 
+// ------------------------------------------------------------------- import
+//
+// The database lives inside the platform's network and is not reachable from
+// outside, so the dataset is loaded through the browser instead: the operator is
+// already authenticated by the platform's SSO, pastes or uploads the JSON, and
+// the app writes it from the inside.
+
+app.get('/import', wrap(async (_req, res) => {
+  const [w, r] = await Promise.all([
+    one(`SELECT count(*)::int AS n FROM weeks`).catch(() => null),
+    one(`SELECT count(*)::int AS n FROM reps`).catch(() => null),
+  ]);
+  res.send(V.importPage({ weeks: w?.n ?? 0, reps: r?.n ?? 0, result: null }));
+}));
+
+app.post('/api/import', wrap(async (req, res) => {
+  const data = req.body;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.REPS) || !Array.isArray(data.WEEKS)) {
+    return res
+      .status(400)
+      .json({ error: 'Payload must be the dataset JSON, including REPS and WEEKS arrays.' });
+  }
+  try {
+    const result = await seed({ verbose: false, data, sourceName: 'browser import' });
+    clearMetricCache();
+    seeded = false; // re-check the empty state on the next request
+    const counts = await one(
+      `SELECT (SELECT count(*)::int FROM reps) AS reps,
+              (SELECT count(*)::int FROM weeks) AS weeks,
+              (SELECT count(*)::int FROM rep_values) AS rep_values,
+              (SELECT count(*)::int FROM team_values) AS team_values`
+    );
+    res.json({ ok: true, ...result, counts });
+  } catch (err) {
+    console.error('Import failed:', err);
+    res.status(400).json({ error: err.message });
+  }
+}));
+
 // ------------------------------------------------------------------- export
 
 app.get('/export/notion', wrap(async (req, res) => {
@@ -567,11 +607,21 @@ app.use((_req, res) => {
   res.status(404).send(V.errorPage({ code: 404, message: 'No such page.' }));
 });
 
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).send(
-    V.errorPage({ code: 500, message: err.message || 'Something went wrong.' })
-  );
+app.use((err, req, res, _next) => {
+  // Body-parser and similar errors already carry a 4xx status; reporting them as
+  // 500 hides a caller's mistake behind what looks like a server fault.
+  const status = err.status ?? err.statusCode;
+  const code = Number.isInteger(status) && status >= 400 && status < 500 ? status : 500;
+  if (code === 500) console.error(err);
+
+  const wantsJson =
+    req.path.startsWith('/api/') || (req.get('accept') ?? '').includes('application/json');
+  if (wantsJson) {
+    return res.status(code).json({ error: err.message || 'Request failed.' });
+  }
+  res
+    .status(code)
+    .send(V.errorPage({ code, message: err.message || 'Something went wrong.' }));
 });
 
 const port = process.env.PORT || 3000;
