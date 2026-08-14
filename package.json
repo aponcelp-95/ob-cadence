@@ -12,10 +12,11 @@
     "migrate": "node db/migrate.js",
     "seed": "node db/seed.js",
     "reset": "node db/migrate.js --drop && node db/seed.js",
-    "test": "node test/logic.mjs && node test/smoke.mjs && node test/empty-state.mjs",
+    "test": "node test/logic.mjs && node test/smoke.mjs && node test/empty-state.mjs && node test/density.mjs",
     "test:logic": "node test/logic.mjs",
     "test:smoke": "node test/smoke.mjs",
-    "export-payload": "node scripts/export-payload.mjs"
+    "export-payload": "node scripts/export-payload.mjs",
+    "test:density": "node test/density.mjs"
   },
   "dependencies": {
     "express": "^4.19.2",

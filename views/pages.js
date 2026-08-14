@@ -1,6 +1,6 @@
 import {
   layout, esc, navLinks, weekPicker, submitBanner, brainChip, empty,
-  monthName, fmtDate,
+  monthName, fmtDate, help,
 } from './layout.js';
 import { formatValue, formatDelta, GROUPS, metricLabel } from '../lib/metrics.js';
 
@@ -35,80 +35,58 @@ function segChip(segment) {
 
 function metricHeader(grid) {
   const m = grid.metric;
-  const bits = [brainChip(m.brain)];
-  if (m.northStar) bits.push('<span class="chip warn">north star</span>');
-  if (m.leading) bits.push('<span class="chip">leading indicator</span>');
-  if (m.mmCritical) bits.push('<span class="chip seg-MM">MM-critical</span>');
-  if (m.timing === 'm3') bits.push('<span class="chip">cohort</span>');
-  const base = grid.baselineText ? `Baseline ${grid.baselineText}` : '';
   return `<header id="m-${m.key}">
     <div>
-      <h3>${m.n}. ${esc(grid.label)}</h3>
-      <div class="metric-meta">${bits.join('')}${
-        base ? `<span class="chip">${esc(base)}</span>` : ''
-      }</div>
+      <h3>${esc(grid.label)}</h3>
     </div>
-    <div class="agenda-side">${esc(m.source ?? '')}</div>
+    ${m.brain === 'in' ? '' : `<span class="chip warn" title="${esc(m.brainNote ?? '')}">no source yet</span>`}
   </header>`;
 }
 
 // ------------------------------------------------------------------ /  home
 
-export function dashboardPage({ weeks, current, stats, agendaPreview, openActions, gapsCount }) {
+export function dashboardPage({ weeks, current, stats, openActions, anomalies = [] }) {
   const nav = navLinks('', { weekId: current?.id });
-  const submitted = weeks.filter((w) => w.submitted_at);
+  const problems = anomalies.filter((a) => !a.good);
+  const pct = stats.possible ? Math.round((stats.filled / stats.possible) * 100) : 0;
 
   const body = `
-  <h1>Weekly cadence</h1>
-  <p class="lede">Enter the week’s numbers, submit, and the insights, comparisons
-  and reports open up for that week. Everything stays editable afterwards.</p>
+  <h1>${esc(current?.label ?? 'This week')}</h1>
 
   ${weekPicker({ weeks, current, path: '/fill' })}
-
-  <div style="height:16px"></div>
+  <div style="height:18px"></div>
   ${submitBanner(current)}
 
-  <div class="grid3">
-    <div class="stat"><div class="k">Cells filled · ${esc(current?.label ?? '')}</div>
-      <div class="n">${stats.filled}</div>
-      <div class="sub">of ${stats.possible} possible rep cells</div></div>
-    <div class="stat"><div class="k">Metrics with data</div>
-      <div class="n">${stats.metricsWithData}<span style="font-size:15px;color:var(--ink-3)">/17</span></div>
-      <div class="sub">${gapsCount} blocked by missing data sources</div></div>
-    <div class="stat"><div class="k">Needs discussion</div>
-      <div class="n">${agendaPreview.length}</div>
-      <div class="sub">moves of 10 points or more</div></div>
-    <div class="stat"><div class="k">Open actions</div>
-      <div class="n">${openActions}</div>
-      <div class="sub"><a href="/actions">review the list</a></div></div>
-    <div class="stat"><div class="k">Weeks submitted</div>
-      <div class="n">${submitted.length}</div>
-      <div class="sub">of ${weeks.length} tracked</div></div>
+  <div class="cards">
+    <a class="card" href="/fill?week=${current.id}">
+      <div class="card-icon">1</div>
+      <div class="card-title">Enter the numbers</div>
+      <div class="card-sub">${stats.filled} filled so far</div>
+      <div class="bar"><i style="width:${Math.min(pct, 100)}%"></i></div>
+    </a>
+    <a class="card${problems.length ? ' hot' : ''}" href="/insights?week=${current.id}">
+      <div class="card-icon">2</div>
+      <div class="card-title">See what needs attention</div>
+      <div class="card-sub">${problems.length
+        ? `${problems.length} thing${problems.length === 1 ? '' : 's'} to look at`
+        : 'Nothing flagged'}</div>
+    </a>
+    <a class="card" href="/actions">
+      <div class="card-icon">3</div>
+      <div class="card-title">Follow-ups</div>
+      <div class="card-sub">${openActions} still open</div>
+    </a>
   </div>
 
-  <h2 class="section">Top of the agenda ${
-    current?.submitted_at ? '' : '<span class="chip warn">submit the week to finalise</span>'
-  }</h2>
-  <div class="panel">
-    ${
-      agendaPreview.length
-        ? agendaPreview.slice(0, 6).map(agendaItem).join('')
-        : empty('Nothing crosses the 10-point discuss threshold yet.')
-    }
-  </div>
-  ${agendaPreview.length > 6 ? `<p><a href="/insights?week=${current.id}">See all ${agendaPreview.length} items →</a></p>` : ''}
+  ${
+    problems.length
+      ? `<h2 class="section">Top of the list</h2>
+         <div class="panel"><div class="pad">${problems.slice(0, 3).map(anomalyCard).join('')}</div></div>
+         ${problems.length > 3 ? `<p><a href="/insights?week=${current.id}">See all ${problems.length} →</a></p>` : ''}`
+      : ''
+  }`;
 
-  <h2 class="section">How this runs</h2>
-  <div class="panel pad">
-    <dl class="kv">
-      <dt>Monday am</dt><dd>The segment owners fill the grid from the source of truth only. If a metric is not in the brain, leave it empty and flag it in <code>#weekly-onboarding-reporting</code>.</dd>
-      <dt>Monday 12pm</dt><dd>60 minutes. Walk only the cells that moved 10+ points. Every move gets a hypothesis and an action item.</dd>
-      <dt>Tue / Wed</dt><dd>1:1s. Open the rep view — the numbers are the agenda.</dd>
-      <dt>Month end</dt><dd>Close out the monthly roll-up per sub-team.</dd>
-    </dl>
-  </div>`;
-
-  return layout({ title: 'Cadence', nav, body });
+  return layout({ title: current?.label ?? 'This week', nav, body });
 }
 
 function agendaItem(item, i = 0) {
@@ -186,18 +164,15 @@ export function fillPage({ week, weeks, segment, segments, grids, stuckRows, mon
   }
 
   const body = `
-  <h1>${segment.emoji ?? ''} ${esc(segment.name)} — ${esc(monthName(week.month))}</h1>
-  <p class="lede">Manager: ${esc(segment.manager)} · Lead: ${esc(segment.lead)}.
-  Every rep appears in every segment they carry accounts in, so blanks are normal.
-  Type into any week column — it saves as you go.</p>
+  <h1>${esc(segment.name)} · ${esc(monthName(week.month))}</h1>
+  <p class="lede">Type in any box — it saves itself. Blanks are fine.</p>
 
-  ${segment.note ? `<div class="notice"><strong>Reading this segment:</strong> ${esc(segment.note)}</div>` : ''}
   ${submitBanner(week)}
 
-  <div class="jump" style="margin-bottom:16px">
-    ${grids.map((g) => `<a href="#m-${g.metric.key}">${g.metric.n}</a>`).join('')}
-    <a href="#stuck">🚧</a>
-  </div>
+  ${help('About this sub-team', `<p>Manager: ${esc(segment.manager)} · Lead: ${esc(segment.lead)}</p>` +
+    (segment.note ? `<p>${esc(segment.note)}</p>` : '') +
+    `<p>Every rep shows up in every sub-team they carry accounts in, so most boxes being empty is
+     normal, not missing work.</p>`)}
 
   ${groupOrder
     .filter((g) => byGroup[g]?.length)
@@ -244,11 +219,16 @@ function gridPanel(grid, { editable, segment }) {
 
   return `<div class="panel">
     ${metricHeader(grid)}
-    <div class="pad" style="padding-bottom:0">
-      <p class="metric-def">${esc(m.definition ?? '')}</p>
-      ${m.targetNote ? `<p class="metric-def"><strong>Target:</strong> ${esc(m.targetNote)}</p>` : ''}
-      ${m.brainNote && m.brain !== 'in' ? `<p class="metric-def" style="color:var(--warn)"><strong>Blocked:</strong> ${esc(m.brainNote)}</p>` : ''}
-      ${mat?.warning ? `<p class="metric-def" style="color:var(--warn)"><strong>${esc(mat.label)}:</strong> ${esc(mat.warning)}</p>` : ''}
+    <div class="pad" style="padding:0 15px">
+      ${help(
+        'What is this?',
+        `<p>${esc(m.definition ?? '')}</p>` +
+          (m.targetNote ? `<p><strong>Target:</strong> ${esc(m.targetNote)}</p>` : '') +
+          (m.brainNote && m.brain !== 'in'
+            ? `<p><strong>Why it's empty:</strong> ${esc(m.brainNote)}</p>`
+            : '') +
+          (mat?.warning ? `<p>${esc(mat.warning)}</p>` : '')
+      )}
     </div>
     <div class="scroll"><table class="grid">
       <thead><tr>
@@ -318,97 +298,61 @@ export function insightsPage({ week, weeks, agenda, highlights, lowlights, teamM
 
   if (!week.submitted_at) {
     return layout({
-      title: `Insights · ${week.label}`,
+      title: `${week.label}`,
       nav,
       subnav,
-      body: `<h1>Insights · ${esc(week.label)}</h1>
+      body: `<h1>${esc(week.label)}</h1>
         ${submitBanner(week)}
-        <div class="notice warn"><strong>This week is not submitted.</strong>
-        The numbers below are provisional and will change as cells are filled in.
-        Submit the week to lock in a version to walk through on Monday.</div>
-        ${agenda.length ? `<div class="panel">${agenda.slice(0, 10).map(agendaItem).join('')}</div>` : empty('No data entered for this week yet.')}`,
+        <p class="lede">This list will keep changing until you submit.</p>
+        ${anomalySummary ? anomaliesSection({ anomalies, summary: anomalySummary, kinds: anomalyKinds, week }) : ''}`,
     });
   }
 
-  const filledPct = Math.round(
-    (coverage.filter((c) => c.filled > 0).length / coverage.length) * 100
-  );
+  const changed = editTrail.filter((e) => e.after_submit);
 
   const body = `
-  <h1>Insights · ${esc(week.label)}</h1>
-  <p class="lede">Only moves of 10 points or more, plus anything sitting far from target.
-  Everything at baseline is deliberately hidden — if it is not here, do not spend the meeting on it.</p>
-
+  <h1>${esc(week.label)}</h1>
   ${submitBanner(week)}
 
-  <div class="grid3">
-    <div class="stat"><div class="k">Needs discussion</div><div class="n">${agenda.length}</div>
-      <div class="sub">${teamMoves.length} at team level</div></div>
-    <div class="stat"><div class="k">Improved</div><div class="n" style="color:var(--good)">${highlights.length}</div></div>
-    <div class="stat"><div class="k">Deteriorated</div><div class="n" style="color:var(--bad)">${lowlights.length}</div></div>
-    <div class="stat"><div class="k">Grid coverage</div><div class="n">${filledPct}%</div>
-      <div class="sub"><a href="/gaps?week=${week.id}">what is missing</a></div></div>
-  </div>
-
-  <h2 class="section">Anomalies <span class="chip">${anomalies.length}</span></h2>
-  <p class="lede">Five kinds of "this looks wrong", each explained in plain language with what to do
-  about it. Ranked by size so the worst thing is first, whatever kind it is.</p>
   ${anomalySummary ? anomaliesSection({ anomalies, summary: anomalySummary, kinds: anomalyKinds, week }) : ''}
 
-  ${
-    teamMoves.length
-      ? `<h2 class="section">Team-level moves</h2><div class="panel">${teamMoves.map(agendaItem).join('')}</div>`
-      : `<div class="notice"><strong>Team-level numbers are flat.</strong> Nothing moved enough to report at sub-team level this week.</div>`
-  }
-
-  <h2 class="section">Walk the grid <span class="chip">${agenda.length} items</span></h2>
   <div class="panel">
-    ${agenda.length ? agenda.map(agendaItem).join('') : empty('Nothing crosses the discuss threshold.')}
-  </div>
-
-  <div class="grid2">
-    <div class="panel">
-      <header><h3>🟢 Highlights</h3></header>
-      ${highlights.length ? highlights.map(agendaItem).join('') : empty('No qualifying improvements.')}
-    </div>
-    <div class="panel">
-      <header><h3>🔴 Lowlights</h3></header>
-      ${lowlights.length ? lowlights.map(agendaItem).join('') : empty('No qualifying deteriorations.')}
+    <header><h3>Notes from the meeting</h3></header>
+    <div class="pad">
+      <form method="post" action="/week/${week.id}/note">
+        <textarea name="body" placeholder="What did you decide?" style="min-height:120px">${esc(meetingNote?.body ?? '')}</textarea>
+        <input type="hidden" name="attendees" value="${esc(meetingNote?.attendees ?? '')}">
+        <div style="height:10px"></div>
+        <button class="primary" type="submit">Save notes</button>
+      </form>
     </div>
   </div>
 
-  <h2 class="section">Meeting notes</h2>
-  <div class="panel pad">
-    <form method="post" action="/week/${week.id}/note">
-      <label class="field">Attendees
-        <input type="text" name="attendees" value="${esc(meetingNote?.attendees ?? '')}">
-      </label>
-      <div style="height:10px"></div>
-      <textarea name="body" style="min-height:180px">${esc(meetingNote?.body ?? '')}</textarea>
-      <div style="height:10px"></div>
-      <button class="primary" type="submit">Save notes</button>
-    </form>
-  </div>
+  ${help(
+    `Every move over 10 points (${agenda.length})`,
+    agenda.length
+      ? `<div class="panel pad" style="margin:0">${agenda.map(agendaItem).join('')}</div>`
+      : '<p class="empty">Nothing crossed the threshold.</p>'
+  )}
 
   ${
-    editTrail.length
-      ? `<h2 class="section">Changed after submit <span class="chip warn">${editTrail.filter((e) => e.after_submit).length}</span></h2>
-      <div class="panel"><ul class="plain" style="padding:0 15px">
-      ${editTrail
-        .filter((e) => e.after_submit)
-        .slice(0, 25)
-        .map(
-          (e) =>
-            `<li><strong>${esc(e.rep_name ?? e.scope)}</strong> · ${esc(e.segment_code ?? '')} · ${esc(e.metric_key ?? '')}
-             — ${esc(String(e.old_value ?? '—'))} → ${esc(String(e.new_value ?? '—'))}
-             <span class="agenda-side">${esc(e.edited_by ?? '')} ${esc(fmtDate(e.edited_at))}</span></li>`
+    changed.length
+      ? help(
+          `Numbers changed after submitting (${changed.length})`,
+          `<ul class="plain">${changed
+            .slice(0, 25)
+            .map(
+              (e) =>
+                `<li><strong>${esc(e.rep_name ?? e.scope)}</strong> · ${esc(e.metric_key ?? '')}
+                 — ${esc(String(e.old_value ?? '—'))} → ${esc(String(e.new_value ?? '—'))}
+                 <span class="agenda-side">${esc(e.edited_by ?? '')} ${esc(fmtDate(e.edited_at))}</span></li>`
+            )
+            .join('')}</ul>`
         )
-        .join('')}
-      </ul></div>`
       : ''
   }`;
 
-  return layout({ title: `Insights · ${week.label}`, nav, subnav, body });
+  return layout({ title: week.label, nav, subnav, body });
 }
 
 // ------------------------------------------------------------------- /team
@@ -420,9 +364,8 @@ export function teamPage({ month, months, segments, weeks, table }) {
     .join('')}</div>`;
 
   const body = `
-  <h1>Team grid · ${esc(monthName(month))}</h1>
-  <p class="lede">All 17 KPIs at segment level, week by week, against baseline and target.
-  This is the view that mirrors the Team-Level Metrics Notion template.</p>
+  <h1>Sub-team totals · ${esc(monthName(month))}</h1>
+  <p class="lede">Every metric at sub-team level, week by week.</p>
 
   ${segments
     .map(
@@ -473,7 +416,7 @@ export function repsListPage({ reps, flagsByRep }) {
   const nav = navLinks('reps');
   const body = `
   <h1>Reps</h1>
-  <p class="lede">Open a rep before a 1:1 — the grid is the agenda.</p>
+  <p class="lede">Open someone before a 1:1.</p>
   <div class="panel"><ul class="plain" style="padding:0 15px">
   ${reps
     .map((r) => {
@@ -501,8 +444,7 @@ export function repPage({ rep, flags, monthWeeks, segmentsCarried, month, months
 
   const body = `
   <h1>${esc(rep.name)}</h1>
-  <p class="lede">Lead ${esc(rep.lead)} · Manager ${esc(rep.manager)} · ${esc(monthName(month))}.
-  Read a row left to right for this rep’s trend. Only segments where they carry accounts are shown.</p>
+  <p class="lede">${esc(monthName(month))} · lead ${esc(rep.lead)}. Read each row left to right.</p>
 
   ${
     flags.length
@@ -583,15 +525,12 @@ export function trendsPage({ series, months, segments, segmentFilter }) {
   const shown = segmentFilter ? series.filter((s) => s.segment.code === segmentFilter) : series;
 
   const body = `
-  <h1>Trends</h1>
-  <p class="lede">Week over week within a month, and the same week number across months.
-  August is the first month with three to four genuinely comparable weeks — everything earlier
-  was recorded while the brain migration was still moving underneath the numbers.</p>
+  <h1>Month by month</h1>
+  <p class="lede">The same week number, compared across months.</p>
 
-  <div class="notice warn"><strong>Cohort metrics need equal maturity.</strong>
-  A 30-day metric read on day 3 of a month is not comparable to the same metric read on day 25.
-  Compare month to month at the same maturity window, and if the current month has fewer than
-  seven days of maturity, use last month’s number instead.</div>
+  ${help('One thing to watch', `<p>A 30-day metric read on day 3 of a month is not comparable to the
+  same metric read on day 25. Compare months at the same point in their cycle, and if this month has
+  fewer than seven days behind it, use last month's number — that is the equal-maturity rule.</p>`)}
 
   ${
     shown.length === 0
@@ -648,9 +587,8 @@ export function actionsPage({ items, reps, segments, metrics, weeks }) {
   }
 
   const body = `
-  <h1>Action items</h1>
-  <p class="lede">Every discussed move should leave the meeting with a hypothesis and an owner.
-  A number that moved without a stated reason is not finished business.</p>
+  <h1>Follow-ups</h1>
+  <p class="lede">Each one has a reason and an owner.</p>
 
   ${['Coaching', 'Operational', 'Data Review']
     .filter((c) => byCat[c]?.length)
@@ -738,10 +676,8 @@ export function gapsPage({ week, weeks, gaps, blockedAndEmpty, emptyButAvailable
     .join('\n');
 
   const body = `
-  <h1>Data gaps · ${esc(week.label)}</h1>
-  <p class="lede">Cells are left empty on purpose when the brain cannot supply the number.
-  This is the list to post in <code>#weekly-onboarding-reporting</code> so the data team can
-  pick it up — not a list of things anyone forgot.</p>
+  <h1>What's missing · ${esc(week.label)}</h1>
+  <p class="lede">Empty on purpose — the source can't supply these yet.</p>
 
   <div class="grid3">
     <div class="stat"><div class="k">Blocked on data</div><div class="n">${blockedAndEmpty.length}</div>
@@ -807,8 +743,8 @@ export function referencePage({ notes, metrics }) {
   };
 
   const body = `
-  <h1>Reference</h1>
-  <p class="lede">The context that keeps the Monday meeting from re-deriving the same conclusions.</p>
+  <h1>How this works</h1>
+  <p class="lede">The background, so nobody has to work it out twice.</p>
 
   ${Object.entries(titles)
     .filter(([k]) => byKind[k]?.length)
@@ -873,10 +809,11 @@ export function pastePage({ week, weeks, segment, segments, metrics, reps, resul
 
   const body = `
   <h1>Bulk paste · ${esc(segment.name)} · ${esc(week.label)}</h1>
-  <p class="lede">Copy a block out of the dashboard and drop it here. One row per rep.
-  First column is the rep name (nicknames work), remaining columns are the metrics in the order
-  you pick below. Tabs, commas or multiple spaces all work as separators. Use <code>—</code> or
-  leave blank for no data.</p>
+  <p class="lede">Paste a block from the dashboard. One row per rep, name first.</p>
+
+  ${help('How the pasting works', `<p>The first column is the rep's name — nicknames work. The
+  remaining columns are the metrics, in whatever order you list below. Tabs, commas or several
+  spaces all work as separators. Leave a cell blank, or put a dash in it, for no data.</p>`)}
 
   ${result ? `<div class="notice ${result.errors.length ? 'warn' : ''}">
     <strong>${result.saved} cells saved.</strong>
@@ -922,8 +859,7 @@ export function exportPage({ month, segment, segments, markdown, weeks, week }) 
 
   const body = `
   <h1>Copy for Notion · ${esc(segment.name)} · ${esc(monthName(month))}</h1>
-  <p class="lede">Paste this straight into the Notion per-rep page. It matches the existing table
-  shape, so the Notion doc stays populated while the app and Notion run in parallel through August.</p>
+  <p class="lede">Paste straight into the Notion page — it matches the existing table shape.</p>
   <button class="primary" onclick="navigator.clipboard.writeText(document.getElementById('md').textContent).then(()=>{this.textContent='Copied'})">Copy to clipboard</button>
   <div style="height:12px"></div>
   <pre class="export" id="md">${esc(markdown)}</pre>`;
@@ -933,77 +869,79 @@ export function exportPage({ month, segment, segments, markdown, weeks, week }) 
 
 // ------------------------------------------------------------- anomaly cards
 
+// One line you can read at a glance. Everything else is one click away.
 function anomalyCard(a) {
   const tone = a.good ? 'up' : 'down';
-  const badge = a.good ? '🟢' : a.severity >= 66 ? '🔴' : '🟠';
+  const dot = a.good ? '↑' : '↓';
   return `<div class="anom ${tone}">
-    <div class="anom-head">
-      <span class="anom-badge">${badge}</span>
-      <strong>${esc(a.title)}</strong>
-      ${segChip(a.segment)}
-      ${a.rep ? `<a class="chip" href="/rep/${a.rep.id}">${esc(a.rep.name)}</a>` : '<span class="chip">sub-team</span>'}
-      <span class="anom-sev" title="Relative size, 0–100">${a.severity}</span>
+    <span class="anom-dot" title="${a.good ? 'Improving' : 'Getting worse'}">${dot}</span>
+    <div class="anom-main">
+      <div class="anom-what">${esc(a.short ?? a.title)}</div>
+      <div class="anom-move">${esc(a.move ?? '')}</div>
     </div>
-    <p class="anom-plain">${esc(a.plain)}</p>
-    ${a.soWhat ? `<p class="anom-so"><strong>What to do:</strong> ${esc(a.soWhat)}</p>` : ''}
-    ${
-      a.evidence?.length
-        ? `<div class="anom-ev">${a.evidence
-            .map((e) => `<span><em>${esc(e.label)}</em>${esc(e.value)}</span>`)
-            .join('')}</div>`
-        : ''
-    }
-    ${
-      a.context?.length
-        ? `<p class="anom-ctx"><strong>Read with context:</strong> ${a.context.map(esc).join(' ')}</p>`
-        : ''
-    }
-    ${a.maturity ? `<p class="anom-ctx"><strong>Caveat:</strong> ${esc(a.maturity)}</p>` : ''}
+    <details class="anom-more">
+      <summary>Why</summary>
+      <div class="anom-detail">
+        <p>${esc(a.plain)}</p>
+        ${a.soWhat ? `<p class="anom-so">${esc(a.soWhat)}</p>` : ''}
+        ${
+          a.context?.length
+            ? `<p class="anom-ctx">Bear in mind: ${a.context.map(esc).join(' ')}</p>`
+            : ''
+        }
+        ${a.maturity ? `<p class="anom-ctx">${esc(a.maturity)}</p>` : ''}
+        <p class="anom-links">
+          ${a.rep ? `<a href="/rep/${a.rep.id}">Open ${esc(a.rep.name)}</a>` : ''}
+          <a href="/fill?segment=${a.segment.code}#m-${a.metric.key}">See the numbers</a>
+        </p>
+      </div>
+    </details>
   </div>`;
 }
 
 export function anomaliesSection({ anomalies, summary, kinds, week }) {
   if (!anomalies.length) {
-    return `<div class="notice"><strong>No anomalies in ${esc(week.label)}.</strong>
-      Nothing moved 10+ points week over week, no sub-team is unusually spread, no month-over-month
-      gap is large enough to call out, and no team figure disagrees with its rep rows.</div>`;
+    return `<div class="allgood">
+      <div class="allgood-icon">✓</div>
+      <div><strong>Nothing needs attention in ${esc(week.label)}.</strong>
+      <div class="allgood-sub">No big weekly swings, no rep far out of line with their sub-team.</div></div>
+    </div>`;
   }
 
-  const order = ['wow', 'spread', 'mom', 'sustained', 'drift'];
-  const byKind = {};
-  for (const a of anomalies) (byKind[a.kind] ??= []).push(a);
+  const problems = anomalies.filter((a) => !a.good);
+  const wins = anomalies.filter((a) => a.good);
 
   return `
-  <div class="grid3">
-    ${order
-      .filter((k) => byKind[k]?.length)
-      .map(
-        (k) => `<div class="stat">
-          <div class="k">${esc(kinds[k].label)}</div>
-          <div class="n">${byKind[k].length}</div>
-          <div class="sub">${byKind[k].filter((a) => !a.good).length} need attention</div>
-        </div>`
-      )
-      .join('')}
+  <div class="panel">
+    <header><h3>Worth a look</h3><span class="chip bad">${problems.length}</span></header>
+    <div class="pad">
+      ${problems.length ? problems.slice(0, 6).map(anomalyCard).join('') : empty('Nothing.')}
+      ${
+        problems.length > 6
+          ? help(
+              `Show the other ${problems.length - 6}`,
+              problems.slice(6).map(anomalyCard).join('')
+            )
+          : ''
+      }
+    </div>
   </div>
 
   ${
-    summary.worst.length
-      ? `<h2 class="section">Start here</h2>
-         <p class="lede">The five biggest problems in ${esc(week.label)}, ranked across every kind
-         of anomaly rather than metric by metric.</p>
-         <div class="panel pad">${summary.worst.map(anomalyCard).join('')}</div>`
+    wins.length
+      ? `<div class="panel"><div class="pad">${help(
+          `Going well (${wins.length})`,
+          wins.map(anomalyCard).join('')
+        )}</div></div>`
       : ''
   }
 
-  ${order
-    .filter((k) => byKind[k]?.length)
-    .map(
-      (k) => `<h2 class="section">${esc(kinds[k].label)} <span class="chip">${byKind[k].length}</span></h2>
-      <div class="notice">${esc(kinds[k].blurb)}</div>
-      <div class="panel pad">${byKind[k].map(anomalyCard).join('')}</div>`
-    )
-    .join('')}`;
+  ${help(
+    'What counts as worth a look?',
+    `<dl class="kv">${['wow', 'spread', 'mom', 'sustained', 'drift']
+      .map((k) => `<dt>${esc(kinds[k].label)}</dt><dd>${esc(kinds[k].blurb)}</dd>`)
+      .join('')}</dl>`
+  )}`;
 }
 
 // ------------------------------------------------------------------- /data
@@ -1014,9 +952,8 @@ export function dataPage({ rows, truncated, filters, months, segments, metrics, 
     `<option value="${esc(v)}"${selected === v ? ' selected' : ''}>${esc(label)}</option>`;
 
   const body = `
-  <h1>All data</h1>
-  <p class="lede">Every value in the database, filterable and exportable. This is the raw record —
-  one row per number entered, at rep or sub-team level, with who entered it and when.</p>
+  <h1>All the raw numbers</h1>
+  <p class="lede">Every value stored, filterable and downloadable.</p>
 
   <div class="panel pad">
     <form method="get" action="/data" class="grid3">
@@ -1143,14 +1080,8 @@ export function askPage({ week, weeks, question, result, llm, examples, llmAvail
   };
 
   const body = `
-  <h1>Ask about the data</h1>
-  <p class="lede">Questions about outliers, rankings, a single rep, or a single metric are answered
-  directly from the database — no model involved, so the numbers are exactly what is stored.
-  ${
-    llmAvailable
-      ? 'Anything else goes to a model that is given the same data to read.'
-      : 'Free-form questions need an API key configured.'
-  }</p>
+  <h1>Ask a question</h1>
+  <p class="lede">Type it how you'd say it out loud.</p>
 
   <div class="panel pad">
     <form method="get" action="/ask">
@@ -1165,20 +1096,18 @@ export function askPage({ week, weeks, question, result, llm, examples, llmAvail
 
   ${answerBlock()}
 
-  <h2 class="section">Answered straight from the database</h2>
-  <div class="panel pad">
-    <div class="jump">${examples
-      .map((e) => `<a href="/ask?week=${week.id}&q=${encodeURIComponent(e)}">${esc(e)}</a>`)
-      .join('')}</div>
-    <div style="height:14px"></div>
-    <dl class="kv">
-      <dt>Outliers</dt><dd>"what changed this week", "what looks wrong", "any anomalies"</dd>
-      <dt>Rankings</dt><dd>"who is best/worst on &lt;metric&gt;", optionally "in &lt;sub-team&gt;"</dd>
-      <dt>One rep</dt><dd>A rep's name, or a nickname the team uses</dd>
-      <dt>One metric</dt><dd>A metric name — returns it by sub-team across the month</dd>
-      <dt>Coverage</dt><dd>"what's missing", "which metrics have no data"</dd>
-    </dl>
-  </div>`;
+  <h2 class="section">Try one of these</h2>
+  <div class="chipset">${examples
+    .map((e) => `<a href="/ask?week=${week.id}&q=${encodeURIComponent(e)}">${esc(e)}</a>`)
+    .join('')}</div>
+
+  ${help('What else can I ask?', `<dl class="kv">
+      <dt>What moved</dt><dd>"what changed this week", "what looks wrong"</dd>
+      <dt>Who's best or worst</dt><dd>"who is worst on setup complete in SMB"</dd>
+      <dt>One person</dt><dd>Just their name, or the nickname you'd use</dd>
+      <dt>One metric</dt><dd>Its name — you'll get it by sub-team for the month</dd>
+      <dt>What's missing</dt><dd>"which metrics have no data"</dd>
+    </dl>`)}`;
 
   return layout({ title: 'Ask', nav, subnav, body });
 }

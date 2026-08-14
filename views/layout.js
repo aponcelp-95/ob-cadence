@@ -28,8 +28,8 @@ export function layout({ title, nav = '', body, subnav = '', scripts = '' }) {
 ${subnav ? `<div class="subbar">${subnav}</div>` : ''}
 <main>${body}</main>
 <footer class="foot">
-  <span>Monday 12pm ET · <code>#weekly-onboarding-reporting</code></span>
-  <span>Dots at ±5 · discussed at ±10 · compare within segment only</span>
+  <span>Mondays, 12pm ET</span>
+  <a href="/reference">How this works</a>
 </footer>
 <script src="/app.js"></script>
 ${scripts}
@@ -37,25 +37,60 @@ ${scripts}
 </html>`;
 }
 
+// Three things you do every week, then everything else behind one menu.
+// Ten top-level tabs made the app look harder than it is.
 export function navLinks(active, { weekId, month } = {}) {
-  const items = [
-    ['fill', `/fill${weekId ? `?week=${weekId}` : ''}`, 'Enter data'],
-    ['insights', `/insights${weekId ? `?week=${weekId}` : ''}`, 'Insights'],
-    ['ask', `/ask${weekId ? `?week=${weekId}` : ''}`, 'Ask'],
-    ['data', `/data${month ? `?month=${month}` : ''}`, 'All data'],
-    ['team', `/team${month ? `?month=${month}` : ''}`, 'Team grid'],
-    ['reps', '/reps', 'Reps'],
-    ['trends', '/trends', 'Trends'],
-    ['actions', '/actions', 'Actions'],
-    ['gaps', `/gaps${weekId ? `?week=${weekId}` : ''}`, 'Data gaps'],
-    ['reference', '/reference', 'Reference'],
+  const w = weekId ? `?week=${weekId}` : '';
+  const m = month ? `?month=${month}` : '';
+
+  const primary = [
+    ['fill', `/fill${w}`, 'Enter numbers'],
+    ['insights', `/insights${w}`, 'What needs attention'],
+    ['ask', `/ask${w}`, 'Ask a question'],
   ];
-  return items
-    .map(
-      ([key, href, label]) =>
-        `<a href="${href}"${active === key ? ' class="on"' : ''}>${label}</a>`
-    )
-    .join('');
+
+  const more = [
+    ['team', `/team${m}`, 'Sub-team totals'],
+    ['reps', '/reps', 'One rep at a time'],
+    ['trends', '/trends', 'Month by month'],
+    ['actions', '/actions', 'Follow-ups'],
+    ['data', `/data${m}`, 'All the raw numbers'],
+    ['gaps', `/gaps${w}`, "What's missing"],
+    ['reference', '/reference', 'How this works'],
+  ];
+
+  const inMore = more.some(([k]) => k === active);
+
+  return (
+    primary
+      .map(
+        ([key, href, label]) =>
+          `<a href="${href}"${active === key ? ' class="on"' : ''}>${esc(label)}</a>`
+      )
+      .join('') +
+    `<details class="more"${inMore ? ' open' : ''}>
+      <summary${inMore ? ' class="on"' : ''}>More</summary>
+      <div class="more-menu">
+        ${more
+          .map(
+            ([key, href, label]) =>
+              `<a href="${href}"${active === key ? ' class="on"' : ''}>${esc(label)}</a>`
+          )
+          .join('')}
+      </div>
+    </details>`
+  );
+}
+
+/**
+ * Explanation that is there when wanted and invisible when not. Everything the
+ * app knows but does not need to say up front goes in one of these.
+ */
+export function help(summary, body) {
+  return `<details class="help">
+    <summary>${esc(summary)}</summary>
+    <div class="help-body">${body}</div>
+  </details>`;
 }
 
 export function weekPicker({ weeks, current, path = '/fill', extra = '' }) {
@@ -92,27 +127,21 @@ export function submitBanner(week) {
   if (!week) return '';
   if (!week.submitted_at) {
     return `<div class="banner todo">
-      <div>
-        <strong>${esc(week.label)} is not submitted yet.</strong>
-        Insights, reports and charts unlock for this week once you submit it.
-      </div>
+      <div><strong>${esc(week.label)} isn't submitted yet</strong></div>
       <form method="post" action="/week/${week.id}/submit">
         <input type="text" name="by" placeholder="Your name" required>
-        <button class="primary" type="submit">Submit week</button>
+        <button class="primary" type="submit">Submit ${esc(week.label)}</button>
       </form>
     </div>`;
   }
   return `<div class="banner done">
-    <div>
-      <strong>${esc(week.label)} submitted</strong>
-      ${week.submitted_by ? `by ${esc(week.submitted_by)}` : ''}
-      · ${esc(fmtDate(week.submitted_at))}
-      ${week.edited_after_submit ? '<span class="chip warn">edited after submit</span>' : ''}
+    <div><strong>${esc(week.label)} is submitted</strong>
+      ${week.edited_after_submit ? '<span class="chip warn">edited since</span>' : ''}
     </div>
     <div class="banner-actions">
-      <a class="btn" href="/insights?week=${week.id}">Open insights</a>
+      <a class="btn primary" href="/insights?week=${week.id}">See what needs attention</a>
       <form method="post" action="/week/${week.id}/reopen">
-        <button class="ghost" type="submit">Reopen for editing</button>
+        <button class="ghost" type="submit">Edit again</button>
       </form>
     </div>
   </div>`;

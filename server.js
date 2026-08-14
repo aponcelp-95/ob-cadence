@@ -132,9 +132,10 @@ app.get('/', wrap(async (req, res) => {
     metricsWithData.add(k.split('|')[2]);
   }
 
-  const ins = await buildInsights({ weekId: current.id });
-  const openActions = (await getActionItems()).filter((a) => a.status !== 'Done').length;
-  const gapReport = await buildGapReport({ weekId: current.id });
+  const [openItems, anom] = await Promise.all([
+    getActionItems(),
+    buildAnomalyView({ weekId: current.id }),
+  ]);
 
   res.send(
     V.dashboardPage({
@@ -144,9 +145,8 @@ app.get('/', wrap(async (req, res) => {
         possible: (await getMetrics()).length * segments.length * reps.length,
         metricsWithData: metricsWithData.size,
       },
-      agendaPreview: ins.agenda,
-      openActions,
-      gapsCount: gapReport.blockedAndEmpty.length,
+      openActions: openItems.filter((a) => a.status !== 'Done').length,
+      anomalies: anom.anomalies,
     })
   );
 }));

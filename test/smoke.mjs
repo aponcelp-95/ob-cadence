@@ -250,7 +250,11 @@ await t('GET /healthz', async () => {
   const j = await (await fetch(BASE + '/healthz')).json();
   if (!j.ok) throw new Error(JSON.stringify(j));
 });
-await t('GET / dashboard', () => get('/', ['Weekly cadence', 'Needs discussion']));
+await t('GET / dashboard shows three numbered next steps', async () => {
+  const body = await get('/', ['Enter the numbers', 'See what needs attention', 'Follow-ups']);
+  const cards = (body.match(/class="card/g) ?? []).length;
+  if (cards < 3) throw new Error(`expected 3 next-step cards, found ${cards}`);
+});
 
 for (const seg of SEGMENTS) {
   await t(`GET /fill (${seg.code}) renders every metric`, async () => {
@@ -284,8 +288,13 @@ await t('the fill grid shows the seeded values as editable inputs', async () => 
   if (!confirmed) throw new Error('no seeded values found in the grid');
 });
 
-await t('GET /insights before submit warns it is provisional', () =>
-  get(`/insights?week=${targetWeek.id}`, ['not submitted']));
+await t('GET /insights before submit warns it is provisional', async () => {
+  const body = await get(`/insights?week=${targetWeek.id}`, ["isn't submitted yet"]);
+  // The submit button names the week, so it is obvious what you are submitting.
+  if (!body.includes(`Submit ${targetWeek.label}`)) {
+    throw new Error('submit button does not name the week');
+  }
+});
 await t('GET /team', () => get('/team', ['Team grid', 'Baseline']));
 await t('GET /reps shows rep context', () =>
   get('/reps', flaggedRepName ? [esc(flaggedRepName), esc(flagPhrase)] : []));
@@ -424,16 +433,20 @@ await t('submit unlocks insights', async () => {
   const w = await rows('SELECT submitted_at, submitted_by FROM weeks WHERE id=$1', [WID]);
   if (!w[0].submitted_at) throw new Error('not marked submitted');
   if (w[0].submitted_by !== 'Tester') throw new Error('submitted_by ' + w[0].submitted_by);
-  const body = await get(`/insights?week=${WID}`, ['Walk the grid', 'Highlights', 'Lowlights']);
-  if (body.includes('not submitted')) throw new Error('still showing the pre-submit warning');
+  const body = await get(`/insights?week=${WID}`, ['Worth a look', 'Notes from the meeting']);
+  if (body.includes("isn't submitted yet")) throw new Error('still showing the pre-submit warning');
 });
-await t('agenda is non-empty and does not flood', async () => {
+await t('the full agenda is available but tucked away, and does not flood', async () => {
   const body = await get(`/insights?week=${WID}`);
-  const count = Number(body.match(/Walk the grid <span class="chip">(\d+) items/)?.[1] ?? -1);
+  const count = Number(body.match(/Every move over 10 points \((\d+)\)/)?.[1] ?? -1);
   if (count <= 0) throw new Error('agenda count = ' + count);
   const ceiling = METRICS.length * SEGMENTS.length * dbReps.length * 0.25;
   if (count > ceiling) throw new Error(`agenda flooded: ${count} items (ceiling ${Math.round(ceiling)})`);
-  console.log(`       (agenda: ${count} items)`);
+  // It must be collapsed by default — that is the point of the redesign.
+  if (!/<details class="help">[\s\S]{0,200}Every move over 10 points/.test(body)) {
+    throw new Error('agenda should be behind a collapsed toggle');
+  }
+  console.log(`       (agenda: ${count} items, collapsed)`);
 });
 await t('editing after submit is flagged and shown', async () => {
   await postJSON('/api/value', {
@@ -445,7 +458,7 @@ await t('editing after submit is flagged and shown', async () => {
   const e = await rows(
     `SELECT after_submit FROM value_edits WHERE week_id=$1 AND edited_by='Reviewer'`, [WID]);
   if (!e[0].after_submit) throw new Error('edit not marked after_submit');
-  await get(`/insights?week=${WID}`, ['edited after submit', 'Changed after submit']);
+  await get(`/insights?week=${WID}`, ['edited since', 'Numbers changed after submitting']);
 });
 await t('reopen clears submitted state, resubmit restores it', async () => {
   const r = await postForm(`/week/${WID}/reopen`, {});
@@ -527,13 +540,17 @@ await t('notion export reflects an edited value', async () => {
 
 console.log('\n== anomalies, all-data and ask ==');
 
-await t('insights renders the anomaly section with plain-language cards', async () => {
-  const body = await get(`/insights?week=${WID}`, ['Anomalies', 'What to do']);
-  const count = Number(body.match(/Anomalies <span class="chip">(\d+)</)?.[1] ?? -1);
-  if (count < 0) throw new Error('no anomaly count rendered');
-  console.log(`       (${count} anomalies detected)`);
-  // Every rendered card must explain itself, not just show a delta.
-  if (count > 0 && !/anom-plain/.test(body)) throw new Error('cards carry no explanation');
+await t('insights leads with a single ranked list of one-line cards', async () => {
+  const body = await get(`/insights?week=${WID}`, ['Worth a look']);
+  const cards = (body.match(/class="anom /g) ?? []).length;
+  if (cards === 0) throw new Error('no anomaly cards rendered');
+  console.log(`       (${cards} cards on the page)`);
+  // Each card is one line, with the reasoning behind a toggle rather than inline.
+  if (!/class="anom-what"/.test(body)) throw new Error('cards are missing the one-line summary');
+  if (!/class="anom-more"/.test(body)) throw new Error('reasoning should be behind a toggle');
+  if (!/class="anom-detail"/.test(body)) throw new Error('cards carry no explanation at all');
+  // The old wall of category sections must be gone.
+  if (/Start here/.test(body)) throw new Error('the old multi-section layout is still rendering');
 });
 
 await t('GET /data lists rows and offers a CSV', () =>
@@ -572,8 +589,8 @@ await t('GET /data.csv returns parseable CSV with a header', async () => {
   console.log(`       (${lines.length - 1} CSV rows)`);
 });
 
-await t('GET /ask renders the question box and examples', () =>
-  get(`/ask?week=${WID}`, ['Ask about the data', 'Answered straight from the database']));
+await t('GET /ask renders the question box and example chips', () =>
+  get(`/ask?week=${WID}`, ['Ask a question', 'Try one of these', 'class="chipset"']));
 
 await t('ask: "what changed this week" answers from the data, no model', async () => {
   const body = await get(`/ask?week=${WID}&q=${encodeURIComponent('what changed this week?')}`);
