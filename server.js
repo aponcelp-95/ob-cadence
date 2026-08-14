@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 import { q, one, rows, tx, pool } from './lib/db.js';
 import { metricLabel, metricBaseline, metricTarget } from './lib/metrics.js';
@@ -21,6 +22,7 @@ import {
   segmentMonthToNotion, monthPreamble,
 } from './lib/notion-export.js';
 import * as V from './views/pages.js';
+import { setAssetVersions } from './views/layout.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -32,6 +34,22 @@ app.use(express.static(path.join(here, 'public'), { maxAge: '1h' }));
 // Apply the schema on boot. Every statement is CREATE TABLE / INDEX IF NOT
 // EXISTS, so this is idempotent and safe to run on every start — it means a
 // fresh database needs no shell access to become usable.
+// Hash the static assets once so their URLs change whenever they do. Cheap at
+// boot, and it makes the one-hour cache safe instead of dangerous.
+async function hashAssets() {
+  const short = async (file) => {
+    try {
+      const buf = await readFile(path.join(here, 'public', file));
+      return createHash('sha1').update(buf).digest('hex').slice(0, 10);
+    } catch {
+      return '';
+    }
+  };
+  const [css, js] = await Promise.all([short('app.css'), short('app.js')]);
+  setAssetVersions({ css, js });
+  console.log(`Assets: app.css@${css || 'unhashed'} app.js@${js || 'unhashed'}`);
+}
+
 async function ensureSchema() {
   try {
     const sql = await readFile(path.join(here, 'db', 'schema.sql'), 'utf8');
@@ -132,9 +150,10 @@ app.get('/', wrap(async (req, res) => {
     metricsWithData.add(k.split('|')[2]);
   }
 
-  const [openItems, anom] = await Promise.all([
+  const [openItems, anom, gapReport] = await Promise.all([
     getActionItems(),
     buildAnomalyView({ weekId: current.id }),
+    buildGapReport({ weekId: current.id }),
   ]);
 
   res.send(
@@ -146,6 +165,7 @@ app.get('/', wrap(async (req, res) => {
         metricsWithData: metricsWithData.size,
       },
       openActions: openItems.filter((a) => a.status !== 'Done').length,
+      gapsCount: gapReport.blockedAndEmpty.length,
       anomalies: anom.anomalies,
     })
   );
@@ -728,6 +748,8 @@ const port = process.env.PORT || 3000;
 // Listen FIRST. Schema work must never gate the port opening: if the database is
 // slow or briefly unreachable the process would otherwise never bind, the
 // platform health check would fail, and the pod would crash-loop.
+await hashAssets();
+
 const server = app.listen(port, () => {
   console.log(`OB Cadence listening on :${port}`);
 });

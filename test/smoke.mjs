@@ -250,10 +250,12 @@ await t('GET /healthz', async () => {
   const j = await (await fetch(BASE + '/healthz')).json();
   if (!j.ok) throw new Error(JSON.stringify(j));
 });
-await t('GET / dashboard shows three numbered next steps', async () => {
-  const body = await get('/', ['Enter the numbers', 'See what needs attention', 'Follow-ups']);
-  const cards = (body.match(/class="card/g) ?? []).length;
-  if (cards < 3) throw new Error(`expected 3 next-step cards, found ${cards}`);
+await t('GET / dashboard shows the at-a-glance tiles and the top of the list', async () => {
+  const body = await get('/', ['Filled', 'Worth a look', 'Follow-ups', 'Top of the list']);
+  const tiles = (body.match(/class="stat"/g) ?? []).length;
+  if (tiles < 4) throw new Error(`expected at least 4 stat tiles, found ${tiles}`);
+  const cards = (body.match(/class="anom /g) ?? []).length;
+  if (cards === 0) throw new Error('no anomaly cards on the dashboard');
 });
 
 for (const seg of SEGMENTS) {

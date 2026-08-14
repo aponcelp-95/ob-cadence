@@ -1,3 +1,14 @@
+// Content hashes for /app.css and /app.js, set once at boot by server.js.
+// Without these the browser holds a cached stylesheet for up to an hour after a
+// deploy, which renders new markup against old CSS — the page looks broken
+// while being perfectly correct on the server.
+export const ASSETS = { css: '', js: '' };
+
+export function setAssetVersions(v) {
+  ASSETS.css = v.css ?? '';
+  ASSETS.js = v.js ?? '';
+}
+
 export function esc(s) {
   if (s === null || s === undefined) return '';
   return String(s)
@@ -15,7 +26,7 @@ export function layout({ title, nav = '', body, subnav = '', scripts = '' }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · OB Cadence</title>
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/app.css${ASSETS.css ? `?v=${ASSETS.css}` : ''}">
 </head>
 <body>
 <header class="topbar">
@@ -31,55 +42,33 @@ ${subnav ? `<div class="subbar">${subnav}</div>` : ''}
   <span>Mondays, 12pm ET</span>
   <a href="/reference">How this works</a>
 </footer>
-<script src="/app.js"></script>
+<script src="/app.js${ASSETS.js ? `?v=${ASSETS.js}` : ''}"></script>
 ${scripts}
 </body>
 </html>`;
 }
 
-// Three things you do every week, then everything else behind one menu.
-// Ten top-level tabs made the app look harder than it is.
 export function navLinks(active, { weekId, month } = {}) {
   const w = weekId ? `?week=${weekId}` : '';
   const m = month ? `?month=${month}` : '';
-
-  const primary = [
-    ['fill', `/fill${w}`, 'Enter numbers'],
-    ['insights', `/insights${w}`, 'What needs attention'],
-    ['ask', `/ask${w}`, 'Ask a question'],
+  const items = [
+    ['fill', `/fill${w}`, 'Enter data'],
+    ['insights', `/insights${w}`, 'Insights'],
+    ['ask', `/ask${w}`, 'Ask'],
+    ['team', `/team${m}`, 'Team grid'],
+    ['reps', '/reps', 'Reps'],
+    ['trends', '/trends', 'Trends'],
+    ['actions', '/actions', 'Actions'],
+    ['data', `/data${m}`, 'All data'],
+    ['gaps', `/gaps${w}`, 'Gaps'],
+    ['reference', '/reference', 'Reference'],
   ];
-
-  const more = [
-    ['team', `/team${m}`, 'Sub-team totals'],
-    ['reps', '/reps', 'One rep at a time'],
-    ['trends', '/trends', 'Month by month'],
-    ['actions', '/actions', 'Follow-ups'],
-    ['data', `/data${m}`, 'All the raw numbers'],
-    ['gaps', `/gaps${w}`, "What's missing"],
-    ['reference', '/reference', 'How this works'],
-  ];
-
-  const inMore = more.some(([k]) => k === active);
-
-  return (
-    primary
-      .map(
-        ([key, href, label]) =>
-          `<a href="${href}"${active === key ? ' class="on"' : ''}>${esc(label)}</a>`
-      )
-      .join('') +
-    `<details class="more"${inMore ? ' open' : ''}>
-      <summary${inMore ? ' class="on"' : ''}>More</summary>
-      <div class="more-menu">
-        ${more
-          .map(
-            ([key, href, label]) =>
-              `<a href="${href}"${active === key ? ' class="on"' : ''}>${esc(label)}</a>`
-          )
-          .join('')}
-      </div>
-    </details>`
-  );
+  return items
+    .map(
+      ([key, href, label]) =>
+        `<a href="${href}"${active === key ? ' class="on"' : ''}>${esc(label)}</a>`
+    )
+    .join('');
 }
 
 /**

@@ -439,7 +439,8 @@ details.help > summary:hover { text-decoration: underline; }
 /* ------------------------------------------------------------- anomaly rows */
 
 .anom {
-  display: flex; align-items: center; gap: 12px;
+  /* wrap matters: the open "Why" panel takes a full row of its own */
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
   padding: 11px 0; border-bottom: 1px solid var(--line-2);
 }
 .anom:last-child { border-bottom: none; }
@@ -505,3 +506,9 @@ details.help > summary:hover { text-decoration: underline; }
   color: var(--ink); font-size: 13px;
 }
 .chipset a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+
+/* Stat tiles that link somewhere, and a small unit suffix on the number. */
+a.stat { color: var(--ink); display: block; }
+a.stat:hover { border-color: var(--accent); text-decoration: none; }
+.stat .of { font-size: 15px; color: var(--ink-3); font-weight: 600; }
+.stat .k { margin-bottom: 2px; }

@@ -45,44 +45,44 @@ function metricHeader(grid) {
 
 // ------------------------------------------------------------------ /  home
 
-export function dashboardPage({ weeks, current, stats, openActions, anomalies = [] }) {
+export function dashboardPage({ weeks, current, stats, openActions, gapsCount = 0, anomalies = [] }) {
   const nav = navLinks('', { weekId: current?.id });
+  const submitted = weeks.filter((w) => w.submitted_at);
   const problems = anomalies.filter((a) => !a.good);
-  const pct = stats.possible ? Math.round((stats.filled / stats.possible) * 100) : 0;
 
   const body = `
   <h1>${esc(current?.label ?? 'This week')}</h1>
+  <p class="lede">Enter the numbers, submit, then read what moved.</p>
 
   ${weekPicker({ weeks, current, path: '/fill' })}
-  <div style="height:18px"></div>
+  <div style="height:16px"></div>
   ${submitBanner(current)}
 
-  <div class="cards">
-    <a class="card" href="/fill?week=${current.id}">
-      <div class="card-icon">1</div>
-      <div class="card-title">Enter the numbers</div>
-      <div class="card-sub">${stats.filled} filled so far</div>
-      <div class="bar"><i style="width:${Math.min(pct, 100)}%"></i></div>
-    </a>
-    <a class="card${problems.length ? ' hot' : ''}" href="/insights?week=${current.id}">
-      <div class="card-icon">2</div>
-      <div class="card-title">See what needs attention</div>
-      <div class="card-sub">${problems.length
-        ? `${problems.length} thing${problems.length === 1 ? '' : 's'} to look at`
-        : 'Nothing flagged'}</div>
-    </a>
-    <a class="card" href="/actions">
-      <div class="card-icon">3</div>
-      <div class="card-title">Follow-ups</div>
-      <div class="card-sub">${openActions} still open</div>
-    </a>
+  <div class="grid3">
+    <div class="stat"><div class="k">Filled</div>
+      <div class="n">${stats.filled}</div>
+      <div class="sub">of ${stats.possible} cells</div></div>
+    <div class="stat"><div class="k">Metrics with data</div>
+      <div class="n">${stats.metricsWithData}<span class="of">/17</span></div>
+      <div class="sub">${gapsCount} have no source yet</div></div>
+    <div class="stat"><div class="k">Worth a look</div>
+      <div class="n">${problems.length}</div>
+      <div class="sub"><a href="/insights?week=${current.id}">see them</a></div></div>
+    <div class="stat"><div class="k">Follow-ups</div>
+      <div class="n">${openActions}</div>
+      <div class="sub"><a href="/actions">open list</a></div></div>
+    <div class="stat"><div class="k">Weeks submitted</div>
+      <div class="n">${submitted.length}</div>
+      <div class="sub">of ${weeks.length}</div></div>
   </div>
 
+  <h2 class="section">Top of the list</h2>
+  <div class="panel"><div class="pad">
+    ${problems.length ? problems.slice(0, 5).map(anomalyCard).join('') : empty('Nothing flagged this week.')}
+  </div></div>
   ${
-    problems.length
-      ? `<h2 class="section">Top of the list</h2>
-         <div class="panel"><div class="pad">${problems.slice(0, 3).map(anomalyCard).join('')}</div></div>
-         ${problems.length > 3 ? `<p><a href="/insights?week=${current.id}">See all ${problems.length} →</a></p>` : ''}`
+    problems.length > 5
+      ? `<p><a href="/insights?week=${current.id}">See all ${problems.length} →</a></p>`
       : ''
   }`;
 
@@ -309,10 +309,27 @@ export function insightsPage({ week, weeks, agenda, highlights, lowlights, teamM
   }
 
   const changed = editTrail.filter((e) => e.after_submit);
+  const problems = anomalies.filter((a) => !a.good);
+  const filled = coverage.filter((c) => c.filled > 0).length;
+  const pct = coverage.length ? Math.round((filled / coverage.length) * 100) : 0;
 
   const body = `
   <h1>${esc(week.label)}</h1>
+  <p class="lede">Only what moved enough to matter.</p>
   ${submitBanner(week)}
+
+  <div class="grid3">
+    <div class="stat"><div class="k">Worth a look</div>
+      <div class="n">${problems.length}</div></div>
+    <div class="stat"><div class="k">Going well</div>
+      <div class="n" style="color:var(--good)">${anomalies.length - problems.length}</div></div>
+    <div class="stat"><div class="k">Big moves</div>
+      <div class="n">${agenda.length}</div>
+      <div class="sub">10 points or more</div></div>
+    <div class="stat"><div class="k">Grid filled</div>
+      <div class="n">${pct}<span class="of">%</span></div>
+      <div class="sub"><a href="/gaps?week=${week.id}">what's missing</a></div></div>
+  </div>
 
   ${anomalySummary ? anomaliesSection({ anomalies, summary: anomalySummary, kinds: anomalyKinds, week }) : ''}
 
@@ -908,40 +925,46 @@ export function anomaliesSection({ anomalies, summary, kinds, week }) {
     </div>`;
   }
 
+  const order = ['wow', 'spread', 'mom', 'sustained', 'drift'];
+  const byKind = {};
+  for (const a of anomalies) (byKind[a.kind] ??= []).push(a);
   const problems = anomalies.filter((a) => !a.good);
-  const wins = anomalies.filter((a) => a.good);
 
   return `
-  <div class="panel">
-    <header><h3>Worth a look</h3><span class="chip bad">${problems.length}</span></header>
-    <div class="pad">
-      ${problems.length ? problems.slice(0, 6).map(anomalyCard).join('') : empty('Nothing.')}
-      ${
-        problems.length > 6
-          ? help(
-              `Show the other ${problems.length - 6}`,
-              problems.slice(6).map(anomalyCard).join('')
-            )
-          : ''
-      }
-    </div>
+  <div class="grid3">
+    ${order
+      .filter((k) => byKind[k]?.length)
+      .map(
+        (k) => `<a class="stat" href="#k-${k}">
+          <div class="k">${esc(kinds[k].label)}</div>
+          <div class="n">${byKind[k].filter((a) => !a.good).length}</div>
+          <div class="sub">${byKind[k].length} in total</div>
+        </a>`
+      )
+      .join('')}
   </div>
 
-  ${
-    wins.length
-      ? `<div class="panel"><div class="pad">${help(
-          `Going well (${wins.length})`,
-          wins.map(anomalyCard).join('')
-        )}</div></div>`
-      : ''
-  }
+  <h2 class="section">Worst first <span class="chip bad">${problems.length}</span></h2>
+  <div class="panel"><div class="pad">
+    ${problems.slice(0, 6).map(anomalyCard).join('') || empty('Nothing.')}
+    ${
+      problems.length > 6
+        ? help(`Show the other ${problems.length - 6}`, problems.slice(6).map(anomalyCard).join(''))
+        : ''
+    }
+  </div></div>
 
-  ${help(
-    'What counts as worth a look?',
-    `<dl class="kv">${['wow', 'spread', 'mom', 'sustained', 'drift']
-      .map((k) => `<dt>${esc(kinds[k].label)}</dt><dd>${esc(kinds[k].blurb)}</dd>`)
-      .join('')}</dl>`
-  )}`;
+  ${order
+    .filter((k) => byKind[k]?.length)
+    .map(
+      (k) => `<h2 class="section" id="k-${k}">${esc(kinds[k].label)}
+        <span class="chip">${byKind[k].length}</span></h2>
+      <div class="panel"><div class="pad">
+        ${byKind[k].map(anomalyCard).join('')}
+        ${help('What does this mean?', `<p>${esc(kinds[k].blurb)}</p>`)}
+      </div></div>`
+    )
+    .join('')}`;
 }
 
 // ------------------------------------------------------------------- /data

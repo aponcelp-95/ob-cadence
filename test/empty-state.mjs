@@ -133,7 +133,7 @@ await t('the app comes alive immediately after import', async () => {
   if (body.includes('Nothing imported yet')) {
     throw new Error('still showing the empty state — the guard did not reset');
   }
-  if (!body.includes('Enter the numbers')) throw new Error('dashboard did not render');
+  if (!body.includes('Top of the list')) throw new Error('dashboard did not render');
 });
 
 await t('the grid renders real values straight after import', async () => {
